@@ -395,6 +395,26 @@ generate_ssh_key_pair() {
     file_log "INFO" "Added public key to: $authorized_keys"
 }
 
+lock_authorized_keys() {
+    # FreeBSD: chflags, Linux: chattr
+    if command -v chflags >/dev/null 2>&1; then
+        lock_command="chflags schg"
+        unlock_command="chflags noschg"
+    else
+        lock_command="chattr +i"
+        unlock_command="chattr -i"
+    fi
+
+    AUTHORIZED_KEYS_UNLOCK=""
+    if output=$($lock_command "$authorized_keys" 2>&1); then
+        AUTHORIZED_KEYS_UNLOCK="$unlock_command $authorized_keys"
+        file_log "INFO" "Locked $authorized_keys. To unlock: $AUTHORIZED_KEYS_UNLOCK"
+    else
+        console_log "WARNING" "Could not lock [ $authorized_keys ] against changes"
+        file_log "WARNING" "Could not lock [ $authorized_keys ] against changes: $output"
+    fi
+}
+
 generate_ssh_key() {
     console_log "INFO" "Generating SSH key for [ $USERNAME ]..."
     file_log "INFO" "Generating SSH key for [ $USERNAME ]"
@@ -442,7 +462,8 @@ generate_ssh_key() {
 
     # Set proper permissions on authorized_keys
     chown "$USERNAME:$USERNAME" "$authorized_keys"
-    chmod 400 "$authorized_keys" && chattr -i "$authorized_keys"
+    chmod 400 "$authorized_keys"
+    lock_authorized_keys
 
     # Log the key details
     file_log "INFO" "SSH key generated for [ $USERNAME ]"
@@ -1120,6 +1141,12 @@ print_credentials_and_clean_up() {
         echo "  - If it prints a line, use the post-quantum key to log in."
         echo "  - After a successful login with it, remove the Ed25519 line from ~/.ssh/authorized_keys."
         echo "    Until then, an attacker who can break Ed25519 can still log in."
+        echo
+    fi
+
+    if [ -n "$AUTHORIZED_KEYS_UNLOCK" ]; then
+        echo "authorized_keys is locked. Before you edit it or delete the user, run as root:"
+        echo "  $AUTHORIZED_KEYS_UNLOCK"
     fi
     echo "########################################################################################"
 }
