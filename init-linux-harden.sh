@@ -7,6 +7,7 @@ LOG_FILE_NAME="/var/log/${SCRIPT_NAME}_${TIMESTAMP}.log"
 
 USERNAME=""
 RESET_ROOT=false
+PQ_KEY_ALGO="ssh-mldsa44-ed25519"
 
 usage() {
     cat <<EOF
@@ -362,9 +363,43 @@ user_privileged_access() {
     fi
 }
 
+supports_pq_user_key() {
+    # Exact match, because 10.4 and 10.5 have an incompatible @openssh.com variant
+    ssh -Q key 2>/dev/null | grep -qx "$PQ_KEY_ALGO" || return 1
+    # shellcheck disable=SC2020
+    sshd -T 2>/dev/null | grep -i '^pubkeyacceptedalgorithms ' |
+        tr ' ,' '\n\n' | grep -qx "$PQ_KEY_ALGO"
+}
+
+generate_ssh_key_pair() {
+    key_type="$1"
+    key_file="$2"
+
+    file_log "INFO" "Generating $key_type SSH key for $USERNAME"
+    if ! output=$(ssh-keygen -o -a 1000 -t "$key_type" -f "$key_file" -N "$SSH_KEY_PASSPHRASE" -C "$USERNAME" -q 2>&1); then
+        rm -f "$key_file" "$key_file.pub"
+        file_log "ERROR" "Failed to generate $key_type SSH key for user [ $USERNAME ]"
+        file_log "ERROR" "$output"
+        return 1
+    fi
+    file_log "INFO" "$key_type SSH key generated for $USERNAME"
+    file_log "INFO" "To change passphrase: ssh-keygen -p -f $key_file -P"
+
+    # Swap in a complete copy, so a failed write can't leave a partial line
+    if ! { { [ ! -f "$authorized_keys" ] || cat "$authorized_keys"; } && cat "$key_file.pub"; } >"$authorized_keys.tmp" ||
+        ! mv "$authorized_keys.tmp" "$authorized_keys"; then
+        rm -f "$authorized_keys.tmp" "$key_file" "$key_file.pub"
+        file_log "ERROR" "Failed to append public key to authorized_keys"
+        return 1
+    fi
+    file_log "INFO" "Added public key to: $authorized_keys"
+}
+
 generate_ssh_key() {
     console_log "INFO" "Generating SSH key for [ $USERNAME ]..."
     file_log "INFO" "Generating SSH key for [ $USERNAME ]"
+
+    SSH_PQ_KEY_FILE=""
 
     # Create .ssh directory & set proper permissions
     home_dir=$(eval echo "~$USERNAME")
@@ -383,30 +418,31 @@ generate_ssh_key() {
 
     key_name="id_${USERNAME}_ed25519"
     SSH_KEY_FILE="$ssh_dir/$key_name"
+    authorized_keys="$ssh_dir/authorized_keys"
 
     # Generate the SSH key
-    file_log "INFO" "Generating SSH key for $USERNAME"
-    if ! output=$(ssh-keygen -o -a 1000 -t ed25519 -f "$SSH_KEY_FILE" -N "$SSH_KEY_PASSPHRASE" -C "$USERNAME" -q 2>&1); then
+    if ! generate_ssh_key_pair ed25519 "$SSH_KEY_FILE"; then
         console_log "ERROR" "Failed to generate SSH key for user [ $USERNAME ]"
         file_log "ERROR" "Failed to generate SSH key for user [ $USERNAME ]"
-        file_log "ERROR" "$output"
         return 1
     fi
-    file_log "INFO" "SSH key generated for $USERNAME"
-    file_log "INFO" "To change passphrase: ssh-keygen -p -f $SSH_KEY_FILE -P"
 
-    # Append public key to authorized_keys
-    authorized_keys="$ssh_dir/authorized_keys"
-    if ! cat "$SSH_KEY_FILE.pub" >>"$authorized_keys"; then
-        console_log "ERROR" "Failed to append public key to authorized_keys"
-        file_log "ERROR" "Failed to append public key to authorized_keys"
-        return 1
+    if supports_pq_user_key; then
+        pq_key_name="id_${USERNAME}_mldsa44_ed25519"
+        SSH_PQ_KEY_FILE="$ssh_dir/$pq_key_name"
+        if ! generate_ssh_key_pair mldsa44-ed25519 "$SSH_PQ_KEY_FILE"; then
+            SSH_PQ_KEY_FILE=""
+            console_log "WARNING" "Post-quantum SSH key not generated; continuing with Ed25519 key only"
+            file_log "WARNING" "Post-quantum SSH key not generated for [ $USERNAME ]; continuing with Ed25519 key only"
+        fi
+    else
+        console_log "WARNING" "Post-quantum SSH key not supported; continuing with Ed25519 key only"
+        file_log "WARNING" "Post-quantum SSH key not supported for [ $USERNAME ]; continuing with Ed25519 key only"
     fi
 
     # Set proper permissions on authorized_keys
     chown "$USERNAME:$USERNAME" "$authorized_keys"
     chmod 400 "$authorized_keys" && chattr -i "$authorized_keys"
-    file_log "INFO" "Added public key to: $authorized_keys"
 
     # Log the key details
     file_log "INFO" "SSH key generated for [ $USERNAME ]"
@@ -414,13 +450,27 @@ generate_ssh_key() {
     file_log "SUCCESS" "Key path: [ $SSH_KEY_FILE ]"
 
     console_log "INFO" "Key path: [ $SSH_KEY_FILE ]"
+    if [ -n "$SSH_PQ_KEY_FILE" ]; then
+        file_log "SUCCESS" "Post-quantum key path: [ $SSH_PQ_KEY_FILE ]"
+        console_log "INFO" "Post-quantum key path: [ $SSH_PQ_KEY_FILE ]"
+    fi
     console_log "INFO" "Authorized keys path: [ $authorized_keys ]"
 
-    log_credentials "SSH Key passphrase: [ $SSH_KEY_PASSPHRASE ]"
-    log_credentials "Private key content:"
+    if [ -n "$SSH_PQ_KEY_FILE" ]; then
+        log_credentials "SSH key passphrase (both keys): [ $SSH_KEY_PASSPHRASE ]"
+    else
+        log_credentials "SSH key passphrase: [ $SSH_KEY_PASSPHRASE ]"
+    fi
+    log_credentials "Ed25519 private key content:"
     log_credentials "[$(cat "$SSH_KEY_FILE")]"
-    log_credentials "Public key content:"
+    log_credentials "Ed25519 public key content:"
     log_credentials "[$(cat "$SSH_KEY_FILE.pub")]"
+    if [ -n "$SSH_PQ_KEY_FILE" ]; then
+        log_credentials "Post-quantum ML-DSA-44/Ed25519 private key content:"
+        log_credentials "[$(cat "$SSH_PQ_KEY_FILE")]"
+        log_credentials "Post-quantum ML-DSA-44/Ed25519 public key content:"
+        log_credentials "[$(cat "$SSH_PQ_KEY_FILE.pub")]"
+    fi
 }
 
 harden_ssh_config() {
@@ -1034,16 +1084,43 @@ print_credentials_and_clean_up() {
         echo
     fi
 
-    echo "SSH private key:"
+    echo "SSH private key (Ed25519):"
     cat "$SSH_KEY_FILE"
     echo
 
-    echo "SSH Key's Passphrase: $SSH_KEY_PASSPHRASE"
+    if [ -n "$SSH_PQ_KEY_FILE" ]; then
+        echo "SSH private key (Post-quantum ML-DSA-44/Ed25519):"
+        cat "$SSH_PQ_KEY_FILE"
+        echo
+    fi
+
+    if [ -n "$SSH_PQ_KEY_FILE" ]; then
+        echo "SSH key passphrase (both keys): $SSH_KEY_PASSPHRASE"
+    else
+        echo "SSH key passphrase: $SSH_KEY_PASSPHRASE"
+    fi
     echo
 
     echo "SSH public key location: $SSH_KEY_FILE.pub:"
-    # shellcheck disable=SC2086
-    cat "$SSH_KEY_FILE.pub" && rm -f $SSH_KEY_FILE* >/dev/null 2>&1
+    cat "$SSH_KEY_FILE.pub"
+    echo
+
+    if [ -n "$SSH_PQ_KEY_FILE" ]; then
+        echo "SSH public key location: $SSH_PQ_KEY_FILE.pub:"
+        cat "$SSH_PQ_KEY_FILE.pub"
+        echo
+    fi
+
+    rm -f "$SSH_KEY_FILE" "$SSH_KEY_FILE.pub"
+    if [ -n "$SSH_PQ_KEY_FILE" ]; then
+        rm -f "$SSH_PQ_KEY_FILE" "$SSH_PQ_KEY_FILE.pub"
+
+        echo "Post-quantum SSH key next steps:"
+        echo "  - Check support on your laptop: ssh -Q key | grep -x ssh-mldsa44-ed25519"
+        echo "  - If it prints a line, use the post-quantum key to log in."
+        echo "  - After a successful login with it, remove the Ed25519 line from ~/.ssh/authorized_keys."
+        echo "    Until then, an attacker who can break Ed25519 can still log in."
+    fi
     echo "########################################################################################"
 }
 
