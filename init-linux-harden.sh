@@ -432,7 +432,7 @@ harden_ssh_config() {
 
     if [ ! -d "$SSHD_CONFIG_DIR" ]; then
         mkdir -p "$SSHD_CONFIG_DIR" >/dev/null 2>&1
-        grep -qF -- "Include $SSHD_CONFIG_DIR/*.conf" /etc/ssh/ssh_config || echo "Include $SSHD_CONFIG_DIR/*.conf" >>/etc/ssh/sshd_config
+        grep -qF -- "Include $SSHD_CONFIG_DIR/*.conf" /etc/ssh/sshd_config || echo "Include $SSHD_CONFIG_DIR/*.conf" >>/etc/ssh/sshd_config
     fi
 
     if [ -f "$SSHD_CONFIG_FILE" ]; then
