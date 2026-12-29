@@ -395,10 +395,6 @@ generate_ssh_key() {
     file_log "INFO" "SSH key generated for $USERNAME"
     file_log "INFO" "To change passphrase: ssh-keygen -p -f $SSH_KEY_FILE -P"
 
-    # Set proper permissions for the key
-    chmod 600 "$SSH_KEY_FILE"
-    chmod 644 "$SSH_KEY_FILE.pub"
-
     # Append public key to authorized_keys
     authorized_keys="$ssh_dir/authorized_keys"
     if ! cat "$SSH_KEY_FILE.pub" >>"$authorized_keys"; then
@@ -408,8 +404,8 @@ generate_ssh_key() {
     fi
 
     # Set proper permissions on authorized_keys
-    chmod 400 "$authorized_keys"
     chown "$USERNAME:$USERNAME" "$authorized_keys"
+    chmod 400 "$authorized_keys" && chattr -i "$authorized_keys"
     file_log "INFO" "Added public key to: $authorized_keys"
 
     # Log the key details
@@ -538,7 +534,7 @@ install_packages() {
     elif [ -f /etc/fedora-release ]; then # Fedora
         file_log "INFO" "Installing $COMMON_PACKAGES $LINUX_ONLY_PACKAGES using dnf..."
         # shellcheck disable=SC2086
-        output=$(dnf makecache 2>&1 && dnf update -y 2>&1 && dnf upgrate -y 2>&1 && dnf install -y $COMMON_PACKAGES $LINUX_ONLY_PACKAGES 2>&1)
+        output=$(dnf makecache 2>&1 && dnf update -y 2>&1 && dnf upgrade -y 2>&1 && dnf install -y $COMMON_PACKAGES $LINUX_ONLY_PACKAGES 2>&1)
         command_status=$?
     elif [ -f /etc/SuSE-release ] || [ -f /etc/SUSE-brand ] || command -v zypper >/dev/null 2>&1; then # SUSE
         file_log "INFO" "Installing $COMMON_PACKAGES $LINUX_ONLY_PACKAGES using zypper..."
@@ -771,6 +767,40 @@ revert_fail2ban_jail_file() {
     fi
 }
 
+get_ip() {
+    # Try IPv4 first
+    # First attempt: ifconfig.io
+    PUBLIC_IP=$(curl -4s --connect-timeout 5 https://ifconfig.io 2>/dev/null)
+
+    # Second attempt: icanhazip.com
+    if [ -z "$PUBLIC_IP" ]; then
+        PUBLIC_IP=$(curl -4s --connect-timeout 5 https://icanhazip.com 2>/dev/null)
+    fi
+
+    # Third attempt: ipecho.net
+    if [ -z "$PUBLIC_IP" ]; then
+        PUBLIC_IP=$(curl -4s --connect-timeout 5 https://ipecho.net/plain 2>/dev/null)
+    fi
+
+    # If no IPv4, try IPv6
+    if [ -z "$PUBLIC_IP" ]; then
+        # Try IPv6 with ifconfig.io
+        PUBLIC_IP=$(curl -6s --connect-timeout 5 https://ifconfig.io 2>/dev/null)
+
+        # Try IPv6 with icanhazip.com
+        if [ -z "$PUBLIC_IP" ]; then
+            PUBLIC_IP=$(curl -6s --connect-timeout 5 https://icanhazip.com 2>/dev/null)
+        fi
+
+        # Try IPv6 with ipecho.net
+        if [ -z "$PUBLIC_IP" ]; then
+            PUBLIC_IP=$(curl -6s --connect-timeout 5 https://ipecho.net/plain 2>/dev/null)
+        fi
+    fi
+
+    file_log "ERROR" "Could not get servers public ip address"
+}
+
 fail2ban_jail_settings() {
     JAIL_LOCAL=$1
 
@@ -783,7 +813,7 @@ fail2ban_jail_settings() {
 
     # Get server's public IP
     file_log "Getting server's public IP..."
-    PUBLIC_IP=$(curl -s -4 --max-time 10 --fail https://ifconfig.me 2>&1)
+    get_ip
     file_log "INFO" "Server public IP: $PUBLIC_IP"
 
     # Dummy logfile so the configuration doesn't fail when nginx/haproxy are not installed
