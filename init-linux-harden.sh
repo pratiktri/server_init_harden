@@ -492,7 +492,7 @@ revert_ssh_config_changes() {
         # If no backup exists -> we created new SSH config file; delete it to revert
         console_log "INFO" "Removing SSH config..."
         file_log "INFO" "Removing SSH config..."
-        rm -f "$SSH_CONFIG"
+        rm -f "$SSHD_CONFIG_FILE"
         console_log "INFO" "Removed SSH config file"
         file_log "INFO" "Removed SSH config file"
     fi
