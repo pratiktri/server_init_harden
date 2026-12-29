@@ -798,7 +798,9 @@ get_ip() {
         fi
     fi
 
-    file_log "ERROR" "Could not get servers public ip address"
+    if [ -z "$PUBLIC_IP" ]; then
+        file_log "ERROR" "Could not get servers public ip address"
+    fi
 }
 
 fail2ban_jail_settings() {
