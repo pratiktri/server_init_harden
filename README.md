@@ -115,7 +115,7 @@ Depending on options chosen & OS (Linux vs FreeBSD), it does the following:
 
 1. (Optional) Resets `root` users password
 2. Creates new user & give it `sudo` privileges
-3. Generates OpenSSH (ed25519) keys (public & private) for the user with a passphrase
+3. Generates OpenSSH keys (public & private) for the user with a passphrase: `ed25519`, plus post-quantum `ssh-mldsa44-ed25519` when supported by the server
 4. Updates SSH configuration to:
     - Disable `root` login
     - Disable password login
