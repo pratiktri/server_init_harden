@@ -1,4 +1,10 @@
 #!/bin/sh
+# Hardens a new server on first boot: user, SSH keys, sshd, firewall and fail2ban
+# Runs once as root and must stay POSIX sh: it is piped into dash and FreeBSD sh
+
+SSHD_CONFIG_FILE="/etc/ssh/sshd_config.d/00-hardening.conf"
+SSHD_MAIN_CONFIG="/etc/ssh/sshd_config"
+PF_CONF_FILE="/etc/pf.conf"
 
 SCRIPT_NAME=server-init-harden
 SCRIPT_VERSION=3.7
@@ -8,7 +14,7 @@ LOG_FILE_NAME="/var/log/${SCRIPT_NAME}_${TIMESTAMP}.log"
 USERNAME=""
 RESET_ROOT=false
 ROOT_PASSWORD=""
-PQ_KEY_ALGO="ssh-mldsa44-ed25519"
+pq_key_algo="ssh-mldsa44-ed25519"
 SSH_KEY_FILE=""
 SSH_PQ_KEY_FILE=""
 PRIVATE_KEYS_PRINTED=false
@@ -31,8 +37,7 @@ DESCRIPTION
         - Configures Fail2ban for intrusion prevention
 
     Require root/sudo privileges
-    Creates backups of each modified configuration files
-    If some operation fails, configurations are reverted
+    Backs up and restores only the sshd, pf and fail2ban configuration
 
     All operations are logged to: /var/log/${SCRIPT_NAME}_TIMESTAMP.log
 
@@ -122,7 +127,7 @@ console_log() {
 
     case "$1" in
     Success | SUCCESS) printf "[\033[0;32m  DONE  \033[0m] %s\n" "$2" ;;
-    Error | ERROR) printf "[\033[0;31m  FAIL  \033[0m] %s\n" "$2" ;;
+    Error | ERROR) printf "[\033[0;31m  FAIL  \033[0m] %s\n" "$2" >&2 ;;
     Warning | WARNING) printf "[\033[0;33m  WARN  \033[0m] %s\n" "$2" ;;
     Info | INFO) printf "[\033[0;34m  INFO  \033[0m] %s\n" "$2" ;;
     CREDENTIALS) printf "[\033[0;30m  CREDS \033[0m] %s\n" "$2" ;;
@@ -287,7 +292,6 @@ reset_root_password() {
 
     file_log "INFO" "$output"
 
-    # shellcheck disable=SC2181
     if [ $command_status -ne 0 ]; then
         ROOT_PASSWORD=""
         console_log "ERROR" "Failed to reset root password"
@@ -376,29 +380,29 @@ user_privileged_access() {
 
     if getent group wheel >/dev/null 2>&1; then
         if command -v pw >/dev/null 2>&1; then # FreeBSD
-            SUDOERS_DIR="/usr/local/etc/sudoers.d"
+            sudoers_dir="/usr/local/etc/sudoers.d"
             output=$(pw groupmod wheel -m "$USERNAME" 2>&1)
             command_status=$?
         else # Fedora, RHEL, SUSE, Arch
-            SUDOERS_DIR="/etc/sudoers.d"
+            sudoers_dir="/etc/sudoers.d"
             output=$(usermod -aG wheel "$USERNAME" 2>&1)
             command_status=$?
         fi
 
-        if [ ! -d "$SUDOERS_DIR" ]; then
-            mkdir -p "$SUDOERS_DIR" >/dev/null
+        if [ ! -d "$sudoers_dir" ]; then
+            mkdir -p "$sudoers_dir" >/dev/null
         fi
 
-        if ! sudoers_output=$({ echo "%wheel ALL=(ALL) ALL" >"$SUDOERS_DIR"/wheel && chmod 0440 "$SUDOERS_DIR"/wheel; } 2>&1); then
+        if ! sudoers_output=$({ echo "%wheel ALL=(ALL) ALL" >"$sudoers_dir"/wheel && chmod 0440 "$sudoers_dir"/wheel; } 2>&1); then
             command_status=1
-            file_log "ERROR" "Failed to write [ $SUDOERS_DIR/wheel ]: $sudoers_output"
+            file_log "ERROR" "Failed to write [ $sudoers_dir/wheel ]: $sudoers_output"
         fi
 
         if command -v visudo >/dev/null 2>&1 &&
-            ! sudoers_output=$(visudo -cf "$SUDOERS_DIR"/wheel 2>&1); then
-            rm -f "$SUDOERS_DIR"/wheel
+            ! sudoers_output=$(visudo -cf "$sudoers_dir"/wheel 2>&1); then
+            rm -f "$sudoers_dir"/wheel
             command_status=1
-            file_log "ERROR" "Invalid sudoers file [ $SUDOERS_DIR/wheel ]: $sudoers_output"
+            file_log "ERROR" "Invalid sudoers file [ $sudoers_dir/wheel ]: $sudoers_output"
         fi
     elif getent group sudo >/dev/null 2>&1; then # Debian, Ubuntu
         output=$(usermod -aG sudo "$USERNAME" 2>&1)
@@ -419,10 +423,10 @@ user_privileged_access() {
 
 supports_pq_user_key() {
     # Exact match, because 10.4 and 10.5 have an incompatible @openssh.com variant
-    ssh -Q key 2>/dev/null | grep -qx "$PQ_KEY_ALGO" || return 1
+    ssh -Q key 2>/dev/null | grep -qx "$pq_key_algo" || return 1
     # shellcheck disable=SC2020
     sshd -T 2>/dev/null | grep -i '^pubkeyacceptedalgorithms ' |
-        tr ' ,' '\n\n' | grep -qx "$PQ_KEY_ALGO"
+        tr ' ,' '\n\n' | grep -qx "$pq_key_algo"
 }
 
 generate_ssh_key_pair() {
@@ -440,13 +444,13 @@ generate_ssh_key_pair() {
     file_log "INFO" "To change passphrase: ssh-keygen -p -f $key_file"
 
     # Swap in a complete copy, so a failed write can't leave a partial line
-    if ! { { [ ! -f "$authorized_keys" ] || cat "$authorized_keys"; } && cat "$key_file.pub"; } >"$authorized_keys.tmp" ||
-        ! mv "$authorized_keys.tmp" "$authorized_keys"; then
-        rm -f "$authorized_keys.tmp" "$key_file" "$key_file.pub"
+    if ! { { [ ! -f "$AUTHORIZED_KEYS" ] || cat "$AUTHORIZED_KEYS"; } && cat "$key_file.pub"; } >"$AUTHORIZED_KEYS.tmp" ||
+        ! mv "$AUTHORIZED_KEYS.tmp" "$AUTHORIZED_KEYS"; then
+        rm -f "$AUTHORIZED_KEYS.tmp" "$key_file" "$key_file.pub"
         file_log "ERROR" "Failed to append public key to authorized_keys"
         return 1
     fi
-    file_log "INFO" "Added public key to: $authorized_keys"
+    file_log "INFO" "Added public key to: $AUTHORIZED_KEYS"
 }
 
 lock_authorized_keys() {
@@ -460,12 +464,12 @@ lock_authorized_keys() {
     fi
 
     AUTHORIZED_KEYS_UNLOCK=""
-    if output=$($lock_command "$authorized_keys" 2>&1); then
-        AUTHORIZED_KEYS_UNLOCK="$unlock_command $authorized_keys"
-        file_log "INFO" "Locked $authorized_keys. To unlock: $AUTHORIZED_KEYS_UNLOCK"
+    if output=$($lock_command "$AUTHORIZED_KEYS" 2>&1); then
+        AUTHORIZED_KEYS_UNLOCK="$unlock_command $AUTHORIZED_KEYS"
+        file_log "INFO" "Locked $AUTHORIZED_KEYS. To unlock: $AUTHORIZED_KEYS_UNLOCK"
     else
-        console_log "WARNING" "Could not lock [ $authorized_keys ] against changes"
-        file_log "WARNING" "Could not lock [ $authorized_keys ] against changes: $output"
+        console_log "WARNING" "Could not lock [ $AUTHORIZED_KEYS ] against changes"
+        file_log "WARNING" "Could not lock [ $AUTHORIZED_KEYS ] against changes: $output"
     fi
 }
 
@@ -479,22 +483,22 @@ generate_ssh_key() {
 
     # Create .ssh directory & set proper permissions
     home_dir=$(getent passwd "$USERNAME" | cut -d: -f6)
-    ssh_dir="$home_dir/.ssh"
+    SSH_DIR="$home_dir/.ssh"
     if [ ! -d "$home_dir" ]; then
         console_log "ERROR" "Home directory not found for [ $USERNAME ]"
         file_log "ERROR" "Home directory not found for [ $USERNAME ]"
         return 1
     else
-        mkdir -p "$ssh_dir" && chown "$USERNAME:$user_group" "$ssh_dir" && chmod 700 "$ssh_dir" || return 1
-        file_log "INFO" "Created .ssh directory: $ssh_dir"
+        mkdir -p "$SSH_DIR" && chown "$USERNAME:$user_group" "$SSH_DIR" && chmod 700 "$SSH_DIR" || return 1
+        file_log "INFO" "Created .ssh directory: $SSH_DIR"
     fi
 
     # Generate passphrase
     SSH_KEY_PASSPHRASE=$(generate_password)
 
     key_name="id_${USERNAME}_ed25519"
-    SSH_KEY_FILE="$ssh_dir/$key_name"
-    authorized_keys="$ssh_dir/authorized_keys"
+    SSH_KEY_FILE="$SSH_DIR/$key_name"
+    AUTHORIZED_KEYS="$SSH_DIR/authorized_keys"
 
     # Generate the SSH key
     if ! generate_ssh_key_pair ed25519 "$SSH_KEY_FILE"; then
@@ -505,7 +509,7 @@ generate_ssh_key() {
 
     if supports_pq_user_key; then
         pq_key_name="id_${USERNAME}_mldsa44_ed25519"
-        SSH_PQ_KEY_FILE="$ssh_dir/$pq_key_name"
+        SSH_PQ_KEY_FILE="$SSH_DIR/$pq_key_name"
         if ! generate_ssh_key_pair mldsa44-ed25519 "$SSH_PQ_KEY_FILE"; then
             SSH_PQ_KEY_FILE=""
             console_log "WARNING" "Post-quantum SSH key not generated; continuing with Ed25519 key only"
@@ -517,8 +521,16 @@ generate_ssh_key() {
     fi
 
     # Set proper permissions on authorized_keys
-    chown "$USERNAME:$user_group" "$authorized_keys"
-    chmod 400 "$authorized_keys"
+    if ! output=$(chown "$USERNAME:$user_group" "$AUTHORIZED_KEYS" 2>&1); then
+        console_log "ERROR" "Failed to change owner of [ $AUTHORIZED_KEYS ]"
+        file_log "ERROR" "Failed to change owner of [ $AUTHORIZED_KEYS ]: $output"
+        return 1
+    fi
+    if ! output=$(chmod 400 "$AUTHORIZED_KEYS" 2>&1); then
+        console_log "ERROR" "Failed to set permissions of [ $AUTHORIZED_KEYS ]"
+        file_log "ERROR" "Failed to set permissions of [ $AUTHORIZED_KEYS ]: $output"
+        return 1
+    fi
     lock_authorized_keys
 
     # Log the key details
@@ -531,7 +543,7 @@ generate_ssh_key() {
         file_log "SUCCESS" "Post-quantum key path: [ $SSH_PQ_KEY_FILE ]"
         console_log "INFO" "Post-quantum key path: [ $SSH_PQ_KEY_FILE ]"
     fi
-    console_log "INFO" "Authorized keys path: [ $authorized_keys ]"
+    console_log "INFO" "Authorized keys path: [ $AUTHORIZED_KEYS ]"
 
     print_ssh_keys
     PRIVATE_KEYS_PRINTED=true
@@ -604,14 +616,12 @@ harden_ssh_config() {
     console_log "INFO" "Configuring SSH hardening settings..."
     file_log "INFO" "Starting SSH configuration hardening..."
 
-    SSHD_CONFIG_FILE="/etc/ssh/sshd_config.d/00-hardening.conf"
-    SSHD_CONFIG_DIR="$(dirname "$SSHD_CONFIG_FILE")"
-    SSHD_MAIN_CONFIG="/etc/ssh/sshd_config"
+    sshd_config_dir=$(dirname "$SSHD_CONFIG_FILE")
     SSH_CONFIG_BACKUP_FILE=""
     SSHD_CONFIG_BACKUP_FILE=""
 
-    if [ ! -d "$SSHD_CONFIG_DIR" ]; then
-        mkdir -p "$SSHD_CONFIG_DIR" >/dev/null 2>&1
+    if [ ! -d "$sshd_config_dir" ]; then
+        mkdir -p "$sshd_config_dir" >/dev/null 2>&1
     fi
 
     if [ -f "$SSHD_CONFIG_FILE" ]; then
@@ -648,7 +658,10 @@ EOF
         file_log "INFO" "Created backup of sshd_config at: $SSHD_CONFIG_BACKUP_FILE"
 
         sshd_config_tmp="${SSHD_MAIN_CONFIG}.tmp.${TIMESTAMP}"
-        if { printf 'Include %s\n' "$SSHD_CONFIG_FILE"; cat "$SSHD_MAIN_CONFIG"; } >"$sshd_config_tmp" &&
+        if {
+            printf 'Include %s\n' "$SSHD_CONFIG_FILE"
+            cat "$SSHD_MAIN_CONFIG"
+        } >"$sshd_config_tmp" &&
             cat "$sshd_config_tmp" >"$SSHD_MAIN_CONFIG"; then
             rm -f "$sshd_config_tmp"
             console_log "INFO" "Added Include for [ $SSHD_CONFIG_FILE ] to the top of $SSHD_MAIN_CONFIG"
@@ -684,15 +697,13 @@ revert_ssh_config_changes() {
     console_log "INFO" "Reverting to SSH configuration..."
     file_log "INFO" "Reverting to SSH configuration..."
 
-    sshd_dropin_file="${SSHD_CONFIG_FILE:-/etc/ssh/sshd_config.d/00-hardening.conf}"
-    sshd_main_config="${SSHD_MAIN_CONFIG:-/etc/ssh/sshd_config}"
     revert_status=0
 
     if [ -n "${SSH_CONFIG_BACKUP_FILE:-}" ]; then
         console_log "INFO" "Reverting SSH config using [ $SSH_CONFIG_BACKUP_FILE ]..."
         file_log "INFO" "Reverting SSH config using [ $SSH_CONFIG_BACKUP_FILE ]..."
 
-        if [ -f "$SSH_CONFIG_BACKUP_FILE" ] && cp -p "$SSH_CONFIG_BACKUP_FILE" "$sshd_dropin_file" >/dev/null 2>&1; then
+        if [ -f "$SSH_CONFIG_BACKUP_FILE" ] && cp -p "$SSH_CONFIG_BACKUP_FILE" "$SSHD_CONFIG_FILE" >/dev/null 2>&1; then
             rm -f "$SSH_CONFIG_BACKUP_FILE"
             console_log "INFO" "Restored SSH config to original version"
             file_log "INFO" "Restored SSH config to original version"
@@ -705,7 +716,7 @@ revert_ssh_config_changes() {
         # If no backup exists -> we created new SSH config file; delete it to revert
         console_log "INFO" "Removing SSH config..."
         file_log "INFO" "Removing SSH config..."
-        if rm -f "$sshd_dropin_file"; then
+        if rm -f "$SSHD_CONFIG_FILE"; then
             console_log "INFO" "Removed SSH config file"
             file_log "INFO" "Removed SSH config file"
         else
@@ -719,7 +730,7 @@ revert_ssh_config_changes() {
         console_log "INFO" "Reverting sshd_config using [ $SSHD_CONFIG_BACKUP_FILE ]..."
         file_log "INFO" "Reverting sshd_config using [ $SSHD_CONFIG_BACKUP_FILE ]..."
 
-        if [ -f "$SSHD_CONFIG_BACKUP_FILE" ] && cp -p "$SSHD_CONFIG_BACKUP_FILE" "$sshd_main_config" >/dev/null 2>&1; then
+        if [ -f "$SSHD_CONFIG_BACKUP_FILE" ] && cp -p "$SSHD_CONFIG_BACKUP_FILE" "$SSHD_MAIN_CONFIG" >/dev/null 2>&1; then
             rm -f "$SSHD_CONFIG_BACKUP_FILE"
             console_log "INFO" "Restored sshd_config to original version"
             file_log "INFO" "Restored sshd_config to original version"
@@ -791,9 +802,9 @@ install_packages() {
     console_log "INFO" "Installing required applications (~5 minutes)..."
     file_log "INFO" "Installing required applications..."
 
-    LINUX_ONLY_PACKAGES="firewalld fail2ban"
-    FREEBSD_ONLY_PACKAGES=""
-    COMMON_PACKAGES="curl sudo"
+    linux_only_packages="firewalld fail2ban"
+    freebsd_only_packages=""
+    common_packages="curl sudo"
 
     # Detect the package manager and OS
     # shellcheck source=/dev/null
@@ -803,14 +814,14 @@ install_packages() {
         ln -fs /usr/share/zoneinfo/UTC /etc/localtime >/dev/null 2>&1
         console_log "WARNING" "Timezone set to UTC to avoid installation interruption"
         file_log "WARNING" "Timezone set to UTC to avoid installation interruption. Change this after the script completes."
-        file_log "INFO" "Installing $COMMON_PACKAGES $LINUX_ONLY_PACKAGES using apt..."
+        file_log "INFO" "Installing $common_packages $linux_only_packages using apt..."
         apt_get_update
         command_status=$?
         if [ $command_status -eq 0 ]; then
             # shellcheck disable=SC2086
             output="$output
 $(DEBIAN_FRONTEND=noninteractive apt-get upgrade -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold -o DPkg::Lock::Timeout=300 2>&1 &&
-                DEBIAN_FRONTEND=noninteractive apt-get install -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold -o DPkg::Lock::Timeout=300 --no-install-recommends python3-systemd $COMMON_PACKAGES $LINUX_ONLY_PACKAGES 2>&1)"
+                DEBIAN_FRONTEND=noninteractive apt-get install -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold -o DPkg::Lock::Timeout=300 --no-install-recommends python3-systemd $common_packages $linux_only_packages 2>&1)"
             command_status=$?
         fi
     elif [ -f /etc/rocky-release ] || [ -f /etc/almalinux-release ] || [ -f /etc/centos-release ] ||
@@ -820,17 +831,17 @@ $(DEBIAN_FRONTEND=noninteractive apt-get upgrade -y -o Dpkg::Options::=--force-c
         else
             epel_package="epel-release"
         fi
-        file_log "INFO" "Installing $epel_package $COMMON_PACKAGES $LINUX_ONLY_PACKAGES using dnf..."
+        file_log "INFO" "Installing $epel_package $common_packages $linux_only_packages using dnf..."
         # shellcheck disable=SC2086
-        output=$(dnf makecache 2>&1 && dnf upgrade -y 2>&1 && dnf install -y "$epel_package" 2>&1 && dnf install -y $COMMON_PACKAGES $LINUX_ONLY_PACKAGES 2>&1)
+        output=$(dnf makecache 2>&1 && dnf upgrade -y 2>&1 && dnf install -y "$epel_package" 2>&1 && dnf install -y $common_packages $linux_only_packages 2>&1)
         command_status=$?
     elif [ -f /etc/fedora-release ]; then # Fedora
-        file_log "INFO" "Installing $COMMON_PACKAGES $LINUX_ONLY_PACKAGES using dnf..."
+        file_log "INFO" "Installing $common_packages $linux_only_packages using dnf..."
         # shellcheck disable=SC2086
-        output=$(dnf makecache 2>&1 && dnf upgrade -y 2>&1 && dnf install -y $COMMON_PACKAGES $LINUX_ONLY_PACKAGES 2>&1)
+        output=$(dnf makecache 2>&1 && dnf upgrade -y 2>&1 && dnf install -y $common_packages $linux_only_packages 2>&1)
         command_status=$?
     elif [ -f /etc/SuSE-release ] || [ -f /etc/SUSE-brand ] || command -v zypper >/dev/null 2>&1; then # SUSE
-        file_log "INFO" "Installing $COMMON_PACKAGES $LINUX_ONLY_PACKAGES using zypper..."
+        file_log "INFO" "Installing $common_packages $linux_only_packages using zypper..."
         output=$(zypper --non-interactive refresh 2>&1)
         command_status=$?
         if [ $command_status -eq 0 ]; then
@@ -842,14 +853,14 @@ $(zypper --non-interactive update -y 2>&1)"
         if [ $command_status -eq 0 ]; then
             # shellcheck disable=SC2086
             output="$output
-$(zypper --non-interactive install -y $COMMON_PACKAGES $LINUX_ONLY_PACKAGES 2>&1)"
+$(zypper --non-interactive install -y $common_packages $linux_only_packages 2>&1)"
             zypper_status_ok install $?
             command_status=$?
         fi
     elif [ -f /etc/arch-release ] || command -v pacman >/dev/null 2>&1; then # Arch Linux
-        file_log "INFO" "Installing $COMMON_PACKAGES $LINUX_ONLY_PACKAGES using pacman..."
+        file_log "INFO" "Installing $common_packages $linux_only_packages using pacman..."
         # shellcheck disable=SC2086
-        output=$(pacman -Sy 2>&1 && pacman -S --noconfirm $COMMON_PACKAGES $LINUX_ONLY_PACKAGES 2>&1)
+        output=$(pacman -Sy 2>&1 && pacman -S --noconfirm $common_packages $linux_only_packages 2>&1)
         command_status=$?
     elif [ "$(uname -s)" = "FreeBSD" ]; then # FreeBSD
         # First run bootstraps pkg, which asks a question unless ASSUME_ALWAYS_YES is set
@@ -859,11 +870,11 @@ $(zypper --non-interactive install -y $COMMON_PACKAGES $LINUX_ONLY_PACKAGES 2>&1
         freebsd_fail2ban_package=$(ASSUME_ALWAYS_YES=yes pkg rquery -g '%n' 'py3*-fail2ban' 2>/dev/null |
             sed -n 's/^py3\([0-9][0-9]*\)-fail2ban$/\1 &/p' | sort -n | tail -n 1 | cut -d' ' -f2)
         if [ $command_status -eq 0 ] && [ -n "$freebsd_fail2ban_package" ]; then
-            FREEBSD_ONLY_PACKAGES="$freebsd_fail2ban_package"
-            file_log "INFO" "Installing $COMMON_PACKAGES $FREEBSD_ONLY_PACKAGES using pkg..."
+            freebsd_only_packages="$freebsd_fail2ban_package"
+            file_log "INFO" "Installing $common_packages $freebsd_only_packages using pkg..."
             # shellcheck disable=SC2086
             output="$output
-$(ASSUME_ALWAYS_YES=yes pkg install -y $COMMON_PACKAGES $FREEBSD_ONLY_PACKAGES 2>&1)"
+$(ASSUME_ALWAYS_YES=yes pkg install -y $common_packages $freebsd_only_packages 2>&1)"
             command_status=$?
         elif [ $command_status -eq 0 ]; then
             file_log "ERROR" "No package in the repository catalogue matches py3*-fail2ban"
@@ -980,19 +991,18 @@ configure_firewall_linux() {
 }
 
 configure_firewall_freebsd() {
-    PF_CONF_FILE="/etc/pf.conf"
-    PF_CONF_BACKUP_FILE=""
+    pf_conf_backup_file=""
 
     # Create backup with timestamps
     if [ -f "$PF_CONF_FILE" ]; then
-        PF_CONF_BACKUP_FILE="${PF_CONF_FILE}.bak.${TIMESTAMP}"
-        output=$(mv "$PF_CONF_FILE" "$PF_CONF_BACKUP_FILE" 2>&1)
-        file_log "INFO" "Backed up existing configuration to $PF_CONF_BACKUP_FILE"
+        pf_conf_backup_file="${PF_CONF_FILE}.bak.${TIMESTAMP}"
+        output=$(mv "$PF_CONF_FILE" "$pf_conf_backup_file" 2>&1)
+        file_log "INFO" "Backed up existing configuration to $pf_conf_backup_file"
         file_log "INFO" "$output"
     fi
 
-    touch $PF_CONF_FILE
-    cat >>$PF_CONF_FILE <<EOF
+    touch "$PF_CONF_FILE"
+    cat >>"$PF_CONF_FILE" <<EOF
 # Network Hygiene: Normalize network packets
 scrub in all
 
@@ -1022,7 +1032,7 @@ EOF
     file_log "INFO" "$output"
 
     # Verify rules and load configuration
-    output=$(pfctl -nf $PF_CONF_FILE 2>&1 && pfctl -vvf $PF_CONF_FILE 2>&1)
+    output=$(pfctl -nf "$PF_CONF_FILE" 2>&1 && pfctl -vvf "$PF_CONF_FILE" 2>&1)
     command_status=$?
     file_log "INFO" "$output"
 
@@ -1066,8 +1076,8 @@ EOF
         console_log "INFO" "Reverting PF configuration..."
         file_log "INFO" "Reverting PF configuration..."
 
-        if [ -n "$PF_CONF_BACKUP_FILE" ]; then
-            if cp "$PF_CONF_BACKUP_FILE" "$PF_CONF_FILE" >/dev/null 2>&1; then
+        if [ -n "$pf_conf_backup_file" ]; then
+            if cp "$pf_conf_backup_file" "$PF_CONF_FILE" >/dev/null 2>&1; then
                 console_log "INFO" "Restored [ $PF_CONF_FILE ]"
                 file_log "INFO" "Restored [ $PF_CONF_FILE ]"
             else
@@ -1076,7 +1086,7 @@ EOF
             fi
 
             # Load original PF config
-            if pfctl -vvnf $PF_CONF_FILE >/dev/null 2>&1 && pfctl -f $PF_CONF_FILE >/dev/null 2>&1; then
+            if pfctl -vvnf "$PF_CONF_FILE" >/dev/null 2>&1 && pfctl -f "$PF_CONF_FILE" >/dev/null 2>&1; then
                 console_log "INFO" "Restarted PF with original configuration"
                 file_log "INFO" "Restarted PF with original configuration"
             else
@@ -1213,8 +1223,8 @@ fail2ban_jail_settings() {
     file_log "INFO" "Server public IP: $PUBLIC_IP"
 
     # Dummy logfile so the configuration doesn't fail when nginx/haproxy are not installed
-    JAIL_LOCAL_DIR=$(dirname "$JAIL_LOCAL")
-    touch "$JAIL_LOCAL_DIR"/emptylog && chmod 644 "$JAIL_LOCAL_DIR"/emptylog
+    jail_local_dir=$(dirname "$JAIL_LOCAL")
+    touch "$jail_local_dir"/emptylog && chmod 644 "$jail_local_dir"/emptylog
 
     file_log "INFO" "Adding jails to $JAIL_LOCAL..."
 
@@ -1251,7 +1261,7 @@ enabled  = true
 port     = http,https
 filter   = nginx-botsearch
 logpath  = %(nginx_access_log)s
-           $JAIL_LOCAL_DIR/emptylog
+           $jail_local_dir/emptylog
 maxretry = 5
 bantime  = 6h
 
@@ -1263,7 +1273,7 @@ enabled  = true
 port     = http,https
 filter   = nginx-http-auth
 logpath  = %(nginx_error_log)s
-           $JAIL_LOCAL_DIR/emptylog
+           $jail_local_dir/emptylog
 maxretry = 3
 bantime  = 6h
 
@@ -1275,7 +1285,7 @@ enabled  = true
 port     = http,https
 filter   = nginx-limit-req
 logpath  = %(nginx_error_log)s
-           $JAIL_LOCAL_DIR/emptylog
+           $jail_local_dir/emptylog
 maxretry = 10
 bantime  = 6h
 
@@ -1289,7 +1299,7 @@ filter   = haproxy-http-auth
 logpath  = /var/log/haproxy.log
            /var/log/haproxy/haproxy.log
            /var/log/haproxy/*.log
-           $JAIL_LOCAL_DIR/emptylog
+           $jail_local_dir/emptylog
 maxretry = 3
 bantime  = 6h
 
@@ -1301,7 +1311,7 @@ bantime  = 6h
 enabled  = true
 filter   = recidive
 logpath  = /var/log/fail2ban.log
-           $JAIL_LOCAL_DIR/emptylog
+           $jail_local_dir/emptylog
 banaction = %(banaction_allports)s
 bantime  = 1w
 findtime = 1d
@@ -1309,7 +1319,7 @@ maxretry = 3
 EOF
 
     # FreeBSD specific ban-actions
-    if [ -f /etc/pf.conf ]; then
+    if [ -f "$PF_CONF_FILE" ]; then
         sed -i.bak -E 's/(^banaction = )firewallcmd.*/\1pf[actiontype=<allports>]/' "$JAIL_LOCAL"
         sed -i.bak -E 's/(^banaction_allports = )firewallcmd.*/\1pf[actiontype=<allports>]/' "$JAIL_LOCAL"
         rm "$JAIL_LOCAL".bak >/dev/null 2>&1
@@ -1349,18 +1359,17 @@ EOF
 }
 
 fail2ban_freebsd_pf_conf() {
-    PF_CONF_FILE="/etc/pf.conf"
-    PF_F2B_BACKUP_FILE=""
+    pf_f2b_backup_file=""
 
     # Backup the pf configuration file
     if [ -f "$PF_CONF_FILE" ]; then
-        PF_F2B_BACKUP_FILE="${PF_CONF_FILE}.f2b.bak.${TIMESTAMP}"
-        if ! output=$(cp "$PF_CONF_FILE" "$PF_F2B_BACKUP_FILE" 2>&1); then
+        pf_f2b_backup_file="${PF_CONF_FILE}.f2b.bak.${TIMESTAMP}"
+        if ! output=$(cp "$PF_CONF_FILE" "$pf_f2b_backup_file" 2>&1); then
             console_log "ERROR" "Failed to back up [ $PF_CONF_FILE ]"
             file_log "ERROR" "Failed to back up [ $PF_CONF_FILE ]: $output"
             return 1
         fi
-        file_log "INFO" "Backed up existing configuration to $PF_F2B_BACKUP_FILE"
+        file_log "INFO" "Backed up existing configuration to $pf_f2b_backup_file"
     fi
 
     # Add fail2ban anchor to PF configuration
@@ -1373,7 +1382,7 @@ EOF
     fi
 
     # Verify rules and load configuration
-    output=$(pfctl -nf $PF_CONF_FILE 2>&1 && pfctl -vvf $PF_CONF_FILE 2>&1)
+    output=$(pfctl -nf "$PF_CONF_FILE" 2>&1 && pfctl -vvf "$PF_CONF_FILE" 2>&1)
     command_status=$?
     file_log "INFO" "$output"
 
@@ -1381,7 +1390,7 @@ EOF
         console_log "ERROR" "Failed to restart pf post fail2ban. Reverting pf.config..."
         file_log "ERROR" "Failed to restart pf post fail2ban. Reverting pf.config..."
 
-        if [ -n "$PF_F2B_BACKUP_FILE" ] && cp "$PF_F2B_BACKUP_FILE" "$PF_CONF_FILE" >/dev/null 2>&1; then
+        if [ -n "$pf_f2b_backup_file" ] && cp "$pf_f2b_backup_file" "$PF_CONF_FILE" >/dev/null 2>&1; then
             console_log "INFO" "Restored pf.conf to the firewall rules written by this script"
             file_log "INFO" "Restored pf.conf to the firewall rules written by this script"
         else
@@ -1391,7 +1400,7 @@ EOF
         fi
 
         # Try restarting pf with original configuration
-        if pfctl -f $PF_CONF_FILE >/dev/null 2>&1; then
+        if pfctl -f "$PF_CONF_FILE" >/dev/null 2>&1; then
             console_log "INFO" "Restarted pf with original configuration"
             file_log "INFO" "Restarted pf with original configuration"
         else
@@ -1410,7 +1419,7 @@ configure_fail2ban() {
     if command -v firewall-cmd >/dev/null 2>&1; then # Linux
         fail2ban_jail_settings "/etc/fail2ban/jail.local"
         command_status=$?
-    elif [ -f /etc/pf.conf ]; then # FreeBSD
+    elif [ -f "$PF_CONF_FILE" ]; then # FreeBSD
         if fail2ban_jail_settings "/usr/local/etc/fail2ban/jail.local"; then
             # Perform additional pf specific configuration
             fail2ban_freebsd_pf_conf
@@ -1446,8 +1455,8 @@ delete_private_keys_on_early_stop() {
 
     delete_private_keys
     if [ -f "$SSH_KEY_FILE" ] || [ -f "$SSH_PQ_KEY_FILE" ]; then
-        console_log "ERROR" "Failed to remove the private SSH keys from [ $ssh_dir ]"
-        file_log "ERROR" "Failed to remove the private SSH keys from [ $ssh_dir ]"
+        console_log "ERROR" "Failed to remove the private SSH keys from [ $SSH_DIR ]"
+        file_log "ERROR" "Failed to remove the private SSH keys from [ $SSH_DIR ]"
     elif [ "$PRIVATE_KEYS_PRINTED" = true ]; then
         console_log "WARNING" "Private SSH keys were removed from the server. The copy printed above is the only one."
         file_log "WARNING" "Private SSH keys were removed from the server on early stop"
@@ -1584,9 +1593,9 @@ main() {
     file_log "SUCCESS" "All Done"
 
     # Calculate and show execution time
-    FORMATTED_DURATION=$(formatted_execution_duration)
-    console_log "INFO" "Total execution time: [ $FORMATTED_DURATION ]"
-    file_log "INFO" "Total execution time: [ $FORMATTED_DURATION ]"
+    formatted_duration=$(formatted_execution_duration)
+    console_log "INFO" "Total execution time: [ $formatted_duration ]"
+    file_log "INFO" "Total execution time: [ $formatted_duration ]"
 
     print_log_file_details
     print_credentials_and_clean_up
