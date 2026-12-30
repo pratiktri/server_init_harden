@@ -276,7 +276,11 @@ revert_create_user() {
     # Check if the user exists before attempting to remove
     if id "$USERNAME" >/dev/null 2>&1; then
         # Remove user and its home directory
-        output=$(userdel -r "$USERNAME" 2>&1)
+        if command -v pw >/dev/null 2>&1; then # FreeBSD
+            output=$(pw userdel "$USERNAME" -r 2>&1)
+        else # Linux
+            output=$(userdel -r "$USERNAME" 2>&1)
+        fi
         command_status=$?
         file_log "INFO" "$output"
 
@@ -302,7 +306,8 @@ create_user() {
 
     if command -v pw >/dev/null 2>&1; then
         # FreeBSD
-        output=$(pw useradd "$USERNAME" -m -w yes && printf '%s\n' "$USER_PASSWORD" | pw usermod "$USERNAME" -h 0 2>&1)
+        # No usable password until the generated one is set below
+        output=$(pw useradd "$USERNAME" -m -w no && printf '%s\n' "$USER_PASSWORD" | pw usermod "$USERNAME" -h 0 2>&1)
         command_status=$?
     else
         # Linux
