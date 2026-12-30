@@ -34,7 +34,7 @@ DESCRIPTION
     Creates backups of each modified configuration files
     If some operation fails, configurations are reverted
 
-    All operations are logged to: /var/log/{SCRIPT_NAME}_TIMESTAMP.log
+    All operations are logged to: /var/log/${SCRIPT_NAME}_TIMESTAMP.log
 
 OPTIONS
     -u USERNAME Create new user with privileged (sudo) access (required)
@@ -51,7 +51,7 @@ EXAMPLES
 REPORTING BUG
     https://github.com/pratiktri/server-init-harden/issues/new
 EOF
-    exit 1
+    exit 0
 }
 
 parse_and_validate_args() {
