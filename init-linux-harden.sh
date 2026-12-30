@@ -557,6 +557,7 @@ PasswordAuthentication no
 PubkeyAuthentication yes
 AuthorizedKeysFile .ssh/authorized_keys
 MaxAuthTries 5
+KbdInteractiveAuthentication no
 EOF
 }
 
@@ -591,6 +592,7 @@ PasswordAuthentication no
 PubkeyAuthentication yes
 AuthorizedKeysFile .ssh/authorized_keys
 MaxAuthTries 5
+KbdInteractiveAuthentication no
 EOF
 
     if [ -f "$SSHD_MAIN_CONFIG" ] && ! sshd_config_includes_hardening_first; then
