@@ -796,6 +796,8 @@ install_packages() {
     COMMON_PACKAGES="curl sudo"
 
     # Detect the package manager and OS
+    # shellcheck source=/dev/null
+    os_id=$(. /etc/os-release 2>/dev/null && echo "$ID")
     if [ -f /etc/debian_version ] || [ -f /etc/ubuntu_version ]; then # Debian/Ubuntu
         # Don't let timezone setting stop installation: make UTC server's timezone
         ln -fs /usr/share/zoneinfo/UTC /etc/localtime >/dev/null 2>&1
@@ -811,10 +813,16 @@ $(DEBIAN_FRONTEND=noninteractive apt-get upgrade -y -o Dpkg::Options::=--force-c
                 DEBIAN_FRONTEND=noninteractive apt-get install -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold -o DPkg::Lock::Timeout=300 --no-install-recommends python3-systemd $COMMON_PACKAGES $LINUX_ONLY_PACKAGES 2>&1)"
             command_status=$?
         fi
-    elif [ -f /etc/rocky-release ] || [ -f /etc/almalinux-release ] || [ -f /etc/centos-release ]; then # Rocky, Almalinux,
-        file_log "INFO" "Installing epel-release $COMMON_PACKAGES $LINUX_ONLY_PACKAGES using dnf..."
+    elif [ -f /etc/rocky-release ] || [ -f /etc/almalinux-release ] || [ -f /etc/centos-release ] ||
+        [ "$os_id" = "rhel" ]; then # Rocky, AlmaLinux, CentOS, RHEL
+        if [ "$os_id" = "rhel" ]; then
+            epel_package="https://dl.fedoraproject.org/pub/epel/epel-release-latest-$(rpm -E %rhel).noarch.rpm"
+        else
+            epel_package="epel-release"
+        fi
+        file_log "INFO" "Installing $epel_package $COMMON_PACKAGES $LINUX_ONLY_PACKAGES using dnf..."
         # shellcheck disable=SC2086
-        output=$(dnf makecache 2>&1 && dnf upgrade -y 2>&1 && dnf install -y epel-release 2>&1 && dnf install -y $COMMON_PACKAGES $LINUX_ONLY_PACKAGES 2>&1)
+        output=$(dnf makecache 2>&1 && dnf upgrade -y 2>&1 && dnf install -y "$epel_package" 2>&1 && dnf install -y $COMMON_PACKAGES $LINUX_ONLY_PACKAGES 2>&1)
         command_status=$?
     elif [ -f /etc/fedora-release ]; then # Fedora
         file_log "INFO" "Installing $COMMON_PACKAGES $LINUX_ONLY_PACKAGES using dnf..."
