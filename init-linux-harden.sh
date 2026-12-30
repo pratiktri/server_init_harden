@@ -812,7 +812,7 @@ $(zypper --non-interactive install -y $COMMON_PACKAGES $LINUX_ONLY_PACKAGES 2>&1
         # shellcheck disable=SC2086
         output=$(pacman -Sy 2>&1 && pacman -S --noconfirm $COMMON_PACKAGES $LINUX_ONLY_PACKAGES 2>&1)
         command_status=$?
-    elif [ -f /etc/freebsd-update.conf ]; then # FreeBSD
+    elif [ "$(uname -s)" = "FreeBSD" ]; then # FreeBSD
         # First run bootstraps pkg, which asks a question unless ASSUME_ALWAYS_YES is set
         output=$(ASSUME_ALWAYS_YES=yes pkg update 2>&1)
         command_status=$?
@@ -1073,7 +1073,7 @@ configure_firewall() {
     if command -v firewall-cmd >/dev/null 2>&1; then # Linux
         configure_firewall_linux
         command_status=$?
-    elif [ -f /etc/freebsd-update.conf ]; then # FreeBSD
+    elif [ "$(uname -s)" = "FreeBSD" ]; then # FreeBSD
         configure_firewall_freebsd
         command_status=$?
     else
