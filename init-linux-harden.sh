@@ -865,27 +865,33 @@ EOF
         file_log "INFO" "PF Enabled: $output"
 
         # Enable the PF firewall service on boot
-        output=$(sysrc pf_enable="YES" 2>&1)
+        output=$(sysrc pf_enable="YES" 2>&1 && sysrc pf_rules="$PF_CONF_FILE" 2>&1)
+        command_status=$?
         file_log "INFO" "$output"
+        if [ $command_status -ne 0 ]; then
+            console_log "ERROR" "Failed to enable PF at boot"
+            file_log "ERROR" "Failed to enable PF at boot: $output"
+            return 1
+        fi
 
-        output=$(sysrc pf_rules="$PF_CONF_FILE" 2>&1)
-        file_log "INFO" "$output"
+        if ! pfctl -s info 2>&1 | grep -q "Enabled"; then
+            console_log "ERROR" "PF is not running"
+            file_log "ERROR" "PF is not running after loading [ $PF_CONF_FILE ]"
+            return 1
+        fi
 
-        # Enable logging for the firewall
-        output=$(sysrc pflog_enable="YES" 2>&1)
+        # Logging only, so a pflog problem is not fatal
+        output=$(sysrc pflog_enable="YES" 2>&1 && sysrc pflog_logfile="/var/log/pflog" 2>&1 && service pflog start 2>&1)
+        pflog_status=$?
         file_log "INFO" "$output"
-
-        # Set pf logfile to /var/log/pflog
-        output=$(sysrc pflog_logfile="/var/log/pflog" 2>&1)
-        file_log "INFO" "$output"
-
-        # Start pflog service
-        output=$(service pflog start 2>&1)
-        file_log "INFO" "$output"
+        if [ $pflog_status -ne 0 ]; then
+            console_log "WARNING" "PF packet logging (pflog) is not enabled"
+            file_log "WARNING" "PF packet logging (pflog) is not enabled: $output"
+        fi
 
         file_log "SUCCESS" "PF firewall configured"
 
-        return $command_status
+        return 0
     else # Error in PF configuration
         console_log "ERROR" "PF firewall configuration failed"
         file_log "ERROR" "PF firewall configuration failed"
