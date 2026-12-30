@@ -550,13 +550,13 @@ sshd_config_includes_hardening_first() {
 }
 
 verify_ssh_hardening() {
-    if ! run_logged sshd -T -C user="$USERNAME",host=localhost,addr=127.0.0.1; then
-        log "ERROR" "Failed to check effective SSH configuration"
+    if ! sshd_settings=$(sshd -T -C user="$USERNAME",host=localhost,addr=127.0.0.1 2>&1); then
+        log "ERROR" "Failed to check effective SSH configuration" "$sshd_settings"
         return 1
     fi
 
     while read -r keyword expected; do
-        actual=$(printf '%s\n' "$output" | grep -i "^$keyword " | cut -d' ' -f2-)
+        actual=$(printf '%s\n' "$sshd_settings" | grep -i "^$keyword " | cut -d' ' -f2-)
         if [ "$actual" != "$expected" ]; then
             log "ERROR" "Failed to apply SSH setting [ $keyword ]: it is [ $actual ], expected [ $expected ]"
             return 1
