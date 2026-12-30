@@ -20,6 +20,8 @@ SCRIPT_VERSION=3.7
 TIMESTAMP=$(date '+%Y-%m-%d-%H-%M-%S')
 LOG_FILE_NAME="/var/log/${SCRIPT_NAME}_${TIMESTAMP}.log"
 
+OS_ID=""
+OS_FAMILY=""
 USERNAME=""
 RESET_ROOT=false
 ROOT_PASSWORD=""
@@ -152,6 +154,27 @@ run_logged() {
 
 is_freebsd() {
     [ "$(uname -s)" = "FreeBSD" ]
+}
+
+detect_os() {
+    # Sets: OS_ID, OS_FAMILY
+    # shellcheck source=/dev/null
+    OS_ID=$(. /etc/os-release 2>/dev/null && echo "$ID")
+    if [ -f /etc/debian_version ]; then # Debian/Ubuntu
+        OS_FAMILY=debian
+    elif [ -f /etc/rocky-release ] || [ -f /etc/almalinux-release ] || [ -f /etc/centos-release ] ||
+        [ "$OS_ID" = "rhel" ]; then # Rocky, AlmaLinux, CentOS, RHEL
+        OS_FAMILY=rhel
+    elif [ -f /etc/fedora-release ]; then # Fedora
+        OS_FAMILY=fedora
+    elif command -v zypper >/dev/null 2>&1; then # SUSE
+        OS_FAMILY=suse
+    elif is_freebsd; then
+        OS_FAMILY=freebsd
+    else
+        console_log "ERROR" "Failed to detect a supported operating system: use Debian, Ubuntu, Fedora, Rocky, AlmaLinux, CentOS Stream, RHEL, openSUSE or FreeBSD"
+        return 1
+    fi
 }
 
 backup_file() {
@@ -642,10 +665,8 @@ install_packages() {
     linux_only_packages="firewalld fail2ban"
     common_packages="curl sudo"
 
-    # Detect the package manager and OS
-    # shellcheck source=/dev/null
-    os_id=$(. /etc/os-release 2>/dev/null && echo "$ID")
-    if [ -f /etc/debian_version ]; then # Debian/Ubuntu
+    case "$OS_FAMILY" in
+    debian)
         # Don't let timezone setting stop installation: make UTC server's timezone
         ln -fs /usr/share/zoneinfo/UTC /etc/localtime >/dev/null 2>&1
         log "WARNING" "Set the server timezone to UTC, so no package asks for it"
@@ -658,9 +679,9 @@ install_packages() {
                 run_logged env DEBIAN_FRONTEND=noninteractive apt-get install -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold -o DPkg::Lock::Timeout=300 --no-install-recommends python3-systemd $common_packages $linux_only_packages
             command_status=$?
         fi
-    elif [ -f /etc/rocky-release ] || [ -f /etc/almalinux-release ] || [ -f /etc/centos-release ] ||
-        [ "$os_id" = "rhel" ]; then # Rocky, AlmaLinux, CentOS, RHEL
-        if [ "$os_id" = "rhel" ]; then
+        ;;
+    rhel)
+        if [ "$OS_ID" = "rhel" ]; then
             epel_package="https://dl.fedoraproject.org/pub/epel/epel-release-latest-$(rpm -E %rhel).noarch.rpm"
         else
             epel_package="epel-release"
@@ -672,14 +693,16 @@ install_packages() {
             run_logged dnf install -y "$epel_package" &&
             run_logged dnf install -y $common_packages $linux_only_packages
         command_status=$?
-    elif [ -f /etc/fedora-release ]; then # Fedora
+        ;;
+    fedora)
         file_log "INFO" "Installing $common_packages $linux_only_packages using dnf"
         # shellcheck disable=SC2086
         run_logged dnf makecache &&
             run_logged dnf upgrade -y &&
             run_logged dnf install -y $common_packages $linux_only_packages
         command_status=$?
-    elif command -v zypper >/dev/null 2>&1; then # SUSE
+        ;;
+    suse)
         file_log "INFO" "Installing $common_packages $linux_only_packages using zypper"
         run_logged zypper --non-interactive refresh
         command_status=$?
@@ -692,7 +715,8 @@ install_packages() {
             run_zypper install -y $common_packages $linux_only_packages
             command_status=$?
         fi
-    elif is_freebsd; then
+        ;;
+    freebsd)
         # First run bootstraps pkg, which asks a question unless ASSUME_ALWAYS_YES is set
         run_logged env ASSUME_ALWAYS_YES=yes pkg update
         command_status=$?
@@ -709,10 +733,8 @@ install_packages() {
             log "ERROR" "Failed to find a package that matches [ py3*-fail2ban ]"
             command_status=1
         fi
-    else
-        log "ERROR" "Failed to detect a supported operating system"
-        command_status=1
-    fi
+        ;;
+    esac
 
     if [ $command_status -eq 0 ]; then
         log "SUCCESS" "Installed packages"
@@ -1226,6 +1248,9 @@ main() {
     trap 'on_signal 143' TERM
 
     parse_and_validate_args "$@"
+    if ! detect_os; then
+        exit 1
+    fi
     touch "$LOG_FILE_NAME"
     clear
 
