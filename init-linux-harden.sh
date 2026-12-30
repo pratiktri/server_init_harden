@@ -16,7 +16,7 @@ MaxAuthTries 5
 KbdInteractiveAuthentication no"
 
 SCRIPT_NAME=server-init-harden
-SCRIPT_VERSION=3.7
+SCRIPT_VERSION=4.0
 TIMESTAMP=$(date '+%Y-%m-%d-%H-%M-%S')
 LOG_FILE_NAME="/var/log/${SCRIPT_NAME}_${TIMESTAMP}.log"
 
