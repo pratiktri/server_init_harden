@@ -135,6 +135,32 @@ log_credentials() {
     console_log "CREDENTIALS" "$message"
 }
 
+print_ssh_keys() {
+    # Console only, without brackets, so the keys can be copied as they are
+    if [ -n "$SSH_PQ_KEY_FILE" ]; then
+        echo "SSH key passphrase (both keys): $SSH_KEY_PASSPHRASE"
+    else
+        echo "SSH key passphrase: $SSH_KEY_PASSPHRASE"
+    fi
+    echo
+
+    echo "SSH private key (Ed25519):"
+    cat "$SSH_KEY_FILE"
+    echo
+    echo "SSH public key (Ed25519):"
+    cat "$SSH_KEY_FILE.pub"
+    echo
+
+    if [ -n "$SSH_PQ_KEY_FILE" ]; then
+        echo "SSH private key (Post-quantum ML-DSA-44/Ed25519):"
+        cat "$SSH_PQ_KEY_FILE"
+        echo
+        echo "SSH public key (Post-quantum ML-DSA-44/Ed25519):"
+        cat "$SSH_PQ_KEY_FILE.pub"
+        echo
+    fi
+}
+
 generate_password() {
     head -c 32 /dev/urandom | base64 | tr -dc "[:alnum:]" | head -c 15
 }
@@ -507,21 +533,7 @@ generate_ssh_key() {
     fi
     console_log "INFO" "Authorized keys path: [ $authorized_keys ]"
 
-    if [ -n "$SSH_PQ_KEY_FILE" ]; then
-        log_credentials "SSH key passphrase (both keys): [ $SSH_KEY_PASSPHRASE ]"
-    else
-        log_credentials "SSH key passphrase: [ $SSH_KEY_PASSPHRASE ]"
-    fi
-    log_credentials "Ed25519 private key content:"
-    log_credentials "[$(cat "$SSH_KEY_FILE")]"
-    log_credentials "Ed25519 public key content:"
-    log_credentials "[$(cat "$SSH_KEY_FILE.pub")]"
-    if [ -n "$SSH_PQ_KEY_FILE" ]; then
-        log_credentials "Post-quantum ML-DSA-44/Ed25519 private key content:"
-        log_credentials "[$(cat "$SSH_PQ_KEY_FILE")]"
-        log_credentials "Post-quantum ML-DSA-44/Ed25519 public key content:"
-        log_credentials "[$(cat "$SSH_PQ_KEY_FILE.pub")]"
-    fi
+    print_ssh_keys
     PRIVATE_KEYS_PRINTED=true
 }
 
@@ -1467,33 +1479,7 @@ print_credentials_and_clean_up() {
         echo
     fi
 
-    echo "SSH private key (Ed25519):"
-    cat "$SSH_KEY_FILE"
-    echo
-
-    if [ -n "$SSH_PQ_KEY_FILE" ]; then
-        echo "SSH private key (Post-quantum ML-DSA-44/Ed25519):"
-        cat "$SSH_PQ_KEY_FILE"
-        echo
-    fi
-
-    if [ -n "$SSH_PQ_KEY_FILE" ]; then
-        echo "SSH key passphrase (both keys): $SSH_KEY_PASSPHRASE"
-    else
-        echo "SSH key passphrase: $SSH_KEY_PASSPHRASE"
-    fi
-    echo
-
-    echo "SSH public key location: $SSH_KEY_FILE.pub:"
-    cat "$SSH_KEY_FILE.pub"
-    echo
-
-    if [ -n "$SSH_PQ_KEY_FILE" ]; then
-        echo "SSH public key location: $SSH_PQ_KEY_FILE.pub:"
-        cat "$SSH_PQ_KEY_FILE.pub"
-        echo
-    fi
-
+    print_ssh_keys
     delete_private_keys
     if [ -n "$SSH_PQ_KEY_FILE" ]; then
         echo "Post-quantum SSH key next steps:"
