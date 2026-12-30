@@ -715,6 +715,33 @@ revert_ssh_config_changes() {
     fi
 }
 
+apt_get_update() {
+    # apt-get update ignores DPkg::Lock::Timeout, so wait out the lock here
+    waited=0
+    warned=false
+    while :; do
+        output=$(LC_ALL=C DEBIAN_FRONTEND=noninteractive apt-get update -y 2>&1)
+        command_status=$?
+        if [ $command_status -eq 0 ]; then
+            return 0
+        fi
+        case "$output" in
+        *"Could not get lock"*) ;;
+        *) return $command_status ;;
+        esac
+        if [ $waited -ge 300 ]; then
+            return $command_status
+        fi
+        if [ "$warned" = false ]; then
+            console_log "WARNING" "Waiting for another apt process to release the apt lock..."
+            file_log "WARNING" "Waiting for another apt process to release the apt lock"
+            warned=true
+        fi
+        sleep 10
+        waited=$((waited + 10))
+    done
+}
+
 install_packages() {
     console_log "INFO" "Installing required applications (~5 minutes)..."
     file_log "INFO" "Installing required applications..."
@@ -730,11 +757,15 @@ install_packages() {
         console_log "WARNING" "Timezone set to UTC to avoid installation interruption"
         file_log "WARNING" "Timezone set to UTC to avoid installation interruption. Change this after the script completes."
         file_log "INFO" "Installing $COMMON_PACKAGES $LINUX_ONLY_PACKAGES using apt..."
-        # shellcheck disable=SC2086
-        output=$(DEBIAN_FRONTEND=noninteractive apt-get update -y 2>&1 &&
-            DEBIAN_FRONTEND=noninteractive apt-get upgrade -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold 2>&1 &&
-            DEBIAN_FRONTEND=noninteractive apt-get install -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold --no-install-recommends python3-systemd $COMMON_PACKAGES $LINUX_ONLY_PACKAGES 2>&1)
+        apt_get_update
         command_status=$?
+        if [ $command_status -eq 0 ]; then
+            # shellcheck disable=SC2086
+            output="$output
+$(DEBIAN_FRONTEND=noninteractive apt-get upgrade -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold -o DPkg::Lock::Timeout=300 2>&1 &&
+                DEBIAN_FRONTEND=noninteractive apt-get install -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold -o DPkg::Lock::Timeout=300 --no-install-recommends python3-systemd $COMMON_PACKAGES $LINUX_ONLY_PACKAGES 2>&1)"
+            command_status=$?
+        fi
     elif [ -f /etc/rocky-release ] || [ -f /etc/almalinux-release ] || [ -f /etc/centos-release ]; then # Rocky, Almalinux,
         file_log "INFO" "Installing epel-release $COMMON_PACKAGES $LINUX_ONLY_PACKAGES using dnf..."
         # shellcheck disable=SC2086
