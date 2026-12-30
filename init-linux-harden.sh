@@ -25,7 +25,6 @@ OS_FAMILY=""
 USERNAME=""
 RESET_ROOT=false
 ROOT_PASSWORD=""
-pq_key_algo="ssh-mldsa44-ed25519"
 SSH_KEY_FILE=""
 SSH_PQ_KEY_FILE=""
 PRIVATE_KEYS_PRINTED=false
@@ -413,6 +412,7 @@ user_privileged_access() {
 }
 
 supports_pq_user_key() {
+    pq_key_algo="ssh-mldsa44-ed25519"
     # Exact match, because 10.4 and 10.5 have an incompatible @openssh.com variant
     ssh -Q key 2>/dev/null | grep -qx "$pq_key_algo" || return 1
     # shellcheck disable=SC2020
