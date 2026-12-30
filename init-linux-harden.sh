@@ -404,14 +404,14 @@ generate_ssh_key_pair() {
     key_file="$2"
 
     file_log "INFO" "Generating $key_type SSH key for $USERNAME"
-    if ! output=$(ssh-keygen -o -a 1000 -t "$key_type" -f "$key_file" -N "$SSH_KEY_PASSPHRASE" -C "$USERNAME" -q 2>&1); then
+    if ! output=$(ssh-keygen -o -a 100 -t "$key_type" -f "$key_file" -N "$SSH_KEY_PASSPHRASE" -C "$USERNAME" -q 2>&1); then
         rm -f "$key_file" "$key_file.pub"
         file_log "ERROR" "Failed to generate $key_type SSH key for user [ $USERNAME ]"
         file_log "ERROR" "$output"
         return 1
     fi
     file_log "INFO" "$key_type SSH key generated for $USERNAME"
-    file_log "INFO" "To change passphrase: ssh-keygen -p -f $key_file -P"
+    file_log "INFO" "To change passphrase: ssh-keygen -p -f $key_file"
 
     # Swap in a complete copy, so a failed write can't leave a partial line
     if ! { { [ ! -f "$authorized_keys" ] || cat "$authorized_keys"; } && cat "$key_file.pub"; } >"$authorized_keys.tmp" ||
