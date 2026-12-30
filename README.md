@@ -76,8 +76,8 @@ chmod +x harden.sh
     # Allow or block port/service
     # Edit /etc/pf.conf & add/remove the port/service to the comma separated list in { }
     #
-    # OR use the following command (e.g., allow dhcp)
-    sed -i.bak 's/[[:space:]]}/, dhcp }/' /etc/pf.conf && pfctl -nf /etc/pf.conf && pfctl -vvf /etc/pf.conf
+    # OR use the following command (e.g., also allow smtp on the http/https rule)
+    sudo sed -i.bak 's/{ http, https }/{ http, https, smtp }/' /etc/pf.conf && sudo pfctl -nf /etc/pf.conf && sudo pfctl -vvf /etc/pf.conf
 
     # List all active Fail2ban jails
     sudo fail2ban-client status
