@@ -307,7 +307,7 @@ create_user() {
     if command -v pw >/dev/null 2>&1; then
         # FreeBSD
         # No usable password until the generated one is set below
-        output=$(pw useradd "$USERNAME" -m -w no && printf '%s\n' "$USER_PASSWORD" | pw usermod "$USERNAME" -h 0 2>&1)
+        output=$(pw useradd "$USERNAME" -m -w no 2>&1 && printf '%s\n' "$USER_PASSWORD" | pw usermod "$USERNAME" -h 0 2>&1)
         command_status=$?
     else
         # Linux
