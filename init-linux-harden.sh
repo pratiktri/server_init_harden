@@ -429,6 +429,8 @@ generate_ssh_key() {
 
     SSH_PQ_KEY_FILE=""
 
+    user_group=$(id -gn "$USERNAME")
+
     # Create .ssh directory & set proper permissions
     home_dir=$(eval echo "~$USERNAME")
     ssh_dir="$home_dir/.ssh"
@@ -437,7 +439,7 @@ generate_ssh_key() {
         file_log "ERROR" "Home directory not found for [ $USERNAME ]"
         return 1
     else
-        mkdir -p "$ssh_dir" && chown "$USERNAME:$USERNAME" "$ssh_dir" && chmod 700 "$ssh_dir" || return 1
+        mkdir -p "$ssh_dir" && chown "$USERNAME:$user_group" "$ssh_dir" && chmod 700 "$ssh_dir" || return 1
         file_log "INFO" "Created .ssh directory: $ssh_dir"
     fi
 
@@ -469,7 +471,7 @@ generate_ssh_key() {
     fi
 
     # Set proper permissions on authorized_keys
-    chown "$USERNAME:$USERNAME" "$authorized_keys"
+    chown "$USERNAME:$user_group" "$authorized_keys"
     chmod 400 "$authorized_keys"
     lock_authorized_keys
 
