@@ -334,6 +334,15 @@ user_privileged_access() {
     file_log "INFO" "Granting privileged access (sudo) to [ $USERNAME ]"
     console_log "INFO" "Granting privileged access (sudo) to [ $USERNAME ]"
 
+    if ! getent group wheel >/dev/null 2>&1 && ! getent group sudo >/dev/null 2>&1; then
+        if command -v pw >/dev/null 2>&1; then # FreeBSD
+            output=$(pw groupadd wheel 2>&1)
+        else
+            output=$(groupadd wheel 2>&1)
+        fi
+        command_status=$?
+    fi
+
     if getent group wheel >/dev/null 2>&1; then
         if command -v pw >/dev/null 2>&1; then # FreeBSD
             SUDOERS_DIR="/usr/local/etc/sudoers.d"
@@ -352,7 +361,10 @@ user_privileged_access() {
         if [ ! -f "$SUDOERS_DIR"/wheel ]; then
             touch "$SUDOERS_DIR"/wheel >/dev/null
         fi
-        echo "%wheel ALL=(ALL) ALL" >"$SUDOERS_DIR"/wheel
+        if ! sudoers_output=$({ echo "%wheel ALL=(ALL) ALL" >"$SUDOERS_DIR"/wheel; } 2>&1); then
+            command_status=1
+            file_log "ERROR" "Failed to write [ $SUDOERS_DIR/wheel ]: $sudoers_output"
+        fi
     elif getent group sudo >/dev/null 2>&1; then # Debian, Ubuntu
         output=$(usermod -aG sudo "$USERNAME" 2>&1)
         command_status=$?
@@ -366,8 +378,7 @@ user_privileged_access() {
     else
         console_log "ERROR" "Failed to grant privileged access to [ $USERNAME ]"
         file_log "ERROR" "Failed to grant privileged access to [ $USERNAME ]"
-        console_log "WARNING" "From [ $USERNAME ], use [su -] to login to root & perform special operations"
-        file_log "WARNING" "From [ $USERNAME ], use [su -] to login to root & perform special operations"
+        return 1
     fi
 }
 
