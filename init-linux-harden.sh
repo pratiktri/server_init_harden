@@ -742,6 +742,18 @@ apt_get_update() {
     done
 }
 
+zypper_status_ok() {
+    # zypper exits 102 when a reboot is needed and 103 when zypper must be restarted
+    case "$2" in
+    0) return 0 ;;
+    102 | 103)
+        file_log "INFO" "zypper $1 returned $2"
+        return 0
+        ;;
+    *) return "$2" ;;
+    esac
+}
+
 install_packages() {
     console_log "INFO" "Installing required applications (~5 minutes)..."
     file_log "INFO" "Installing required applications..."
@@ -778,9 +790,21 @@ $(DEBIAN_FRONTEND=noninteractive apt-get upgrade -y -o Dpkg::Options::=--force-c
         command_status=$?
     elif [ -f /etc/SuSE-release ] || [ -f /etc/SUSE-brand ] || command -v zypper >/dev/null 2>&1; then # SUSE
         file_log "INFO" "Installing $COMMON_PACKAGES $LINUX_ONLY_PACKAGES using zypper..."
-        # shellcheck disable=SC2086
-        output=$(zypper --non-interactive refresh 2>&1 && zypper --non-interactive update -y 2>&1 && zypper --non-interactive install -y $COMMON_PACKAGES $LINUX_ONLY_PACKAGES 2>&1)
+        output=$(zypper --non-interactive refresh 2>&1)
         command_status=$?
+        if [ $command_status -eq 0 ]; then
+            output="$output
+$(zypper --non-interactive update -y 2>&1)"
+            zypper_status_ok update $?
+            command_status=$?
+        fi
+        if [ $command_status -eq 0 ]; then
+            # shellcheck disable=SC2086
+            output="$output
+$(zypper --non-interactive install -y $COMMON_PACKAGES $LINUX_ONLY_PACKAGES 2>&1)"
+            zypper_status_ok install $?
+            command_status=$?
+        fi
     elif [ -f /etc/arch-release ] || command -v pacman >/dev/null 2>&1; then # Arch Linux
         file_log "INFO" "Installing $COMMON_PACKAGES $LINUX_ONLY_PACKAGES using pacman..."
         # shellcheck disable=SC2086
