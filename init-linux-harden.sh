@@ -875,6 +875,35 @@ configure_firewall_linux() {
     output=$(firewall-cmd --permanent --add-service=https 2>&1)
     file_log "INFO" "Allow HTTPS: $output"
 
+    # Drop what the image opened: only ssh, http, https and dhcpv6-client stay
+    services=$(firewall-cmd --permanent --list-services 2>&1)
+    file_log "INFO" "Permanent services before cleanup: $services"
+    removed_services=""
+    for service in $services; do
+        case "$service" in
+        # dhcpv6-client stays: a server that gets its IPv6 address over DHCPv6
+        # loses it without the client
+        ssh | http | https | dhcpv6-client) ;;
+        *)
+            output=$(firewall-cmd --permanent --remove-service="$service" 2>&1)
+            file_log "INFO" "Removed service [ $service ]: $output"
+            removed_services="$removed_services $service"
+            ;;
+        esac
+    done
+
+    if [ -n "$removed_services" ]; then
+        console_log "WARNING" "Removed pre-configured firewall services:$removed_services"
+        file_log "WARNING" "Removed pre-configured firewall services:$removed_services"
+    fi
+
+    ports=$(firewall-cmd --permanent --list-ports 2>&1)
+    file_log "INFO" "Permanent ports before cleanup: $ports"
+    for port in $ports; do
+        output=$(firewall-cmd --permanent --remove-port="$port" 2>&1)
+        file_log "INFO" "Removed port [ $port ]: $output"
+    done
+
     # Enable Firewall
     output=$(firewall-cmd --reload 2>&1)
     file_log "INFO" "Reload firewalld service: $output"
@@ -883,13 +912,30 @@ configure_firewall_linux() {
     output=$(firewall-cmd --list-services 2>&1)
     file_log "INFO" "Active firewalls: $output"
 
-    if echo "$output" | grep -q '\bssh\b' &&
-        echo "$output" | grep -q '\bhttp\b' &&
-        echo "$output" | grep -q '\bhttps\b'; then
-        return 0
-    else
-        return 1
-    fi
+    active_services=" $(printf '%s' "$output" | tr '\n' ' ') "
+    for service in ssh http https; do
+        case "$active_services" in
+        *" $service "*) ;;
+        *)
+            console_log "ERROR" "Firewall service [ $service ] is not enabled"
+            file_log "ERROR" "Firewall service [ $service ] is not enabled"
+            return 1
+            ;;
+        esac
+    done
+
+    for service in $output; do
+        case "$service" in
+        ssh | http | https | dhcpv6-client) ;;
+        *)
+            console_log "ERROR" "Unexpected firewall service enabled: [ $service ]"
+            file_log "ERROR" "Unexpected firewall service enabled: [ $service ]"
+            return 1
+            ;;
+        esac
+    done
+
+    return 0
 }
 
 configure_firewall_freebsd() {
