@@ -7,6 +7,7 @@ LOG_FILE_NAME="/var/log/${SCRIPT_NAME}_${TIMESTAMP}.log"
 
 USERNAME=""
 RESET_ROOT=false
+ROOT_PASSWORD=""
 PQ_KEY_ALGO="ssh-mldsa44-ed25519"
 SSH_KEY_FILE=""
 SSH_PQ_KEY_FILE=""
@@ -256,6 +257,7 @@ reset_root_password() {
 
     # shellcheck disable=SC2181
     if [ $command_status -ne 0 ]; then
+        ROOT_PASSWORD=""
         console_log "ERROR" "Failed to reset root password"
         file_log "ERROR" "Failed to reset root password"
         return 1
@@ -1416,7 +1418,11 @@ print_credentials_and_clean_up() {
     echo "#########################################################################################"
 
     if [ "$RESET_ROOT" = "true" ]; then
-        echo "New password for root: $ROOT_PASSWORD"
+        if [ -n "$ROOT_PASSWORD" ]; then
+            echo "New password for root: $ROOT_PASSWORD"
+        else
+            echo "Root password was NOT reset"
+        fi
         echo
     fi
 
