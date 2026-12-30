@@ -1064,11 +1064,17 @@ get_ip() {
 
 fail2ban_jail_settings() {
     JAIL_LOCAL=$1
+    JAIL_LOCAL_BACKUP=""
 
     # Backup jail.local if it exists
     if [ -f "$JAIL_LOCAL" ]; then
         JAIL_LOCAL_BACKUP="${JAIL_LOCAL}.bak.${TIMESTAMP}"
-        cp "$JAIL_LOCAL" "$JAIL_LOCAL_BACKUP"
+        if ! output=$(cp "$JAIL_LOCAL" "$JAIL_LOCAL_BACKUP" 2>&1); then
+            console_log "ERROR" "Failed to back up [ $JAIL_LOCAL ]"
+            file_log "ERROR" "Failed to back up [ $JAIL_LOCAL ]: $output"
+            JAIL_LOCAL_BACKUP=""
+            return 1
+        fi
         file_log "INFO" "Created backup of existing jail.local at $JAIL_LOCAL_BACKUP"
     fi
 
