@@ -840,7 +840,15 @@ block all
 pass out all keep state
 
 # Allow incoming ssh, http, https traffic
-pass in proto tcp from any to any port { ssh, http, https } keep state
+# ssh needs flags any in both directions: the state table is empty when these
+# rules load, so the packets of an already open ssh session would be blocked
+pass in proto tcp from any to any port ssh flags any keep state
+pass out proto tcp from any port ssh to any flags any keep state
+pass in proto tcp from any to any port { http, https } keep state
+
+# Allow ping and IPv6 neighbor discovery
+pass in inet proto icmp from any to any icmp-type echoreq keep state
+pass in inet6 proto icmp6 from any to any icmp6-type { echoreq, neighbrsol, neighbradv, routeradv } keep state
 EOF
 
     output=$(manage_service pf enable && manage_service pf start)
