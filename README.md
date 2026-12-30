@@ -1,24 +1,76 @@
-# Linux Server Hardener
+# Linux and FreeBSD Server Hardener
 
-POSIX-compliant shell script that automates server security hardening on a new Linux/FreeBSD server.
-It is intended to be executed **interactively** as `root`.
+A POSIX shell script that secures a new Linux or FreeBSD server in one run: sudo user, SSH keys, key-only SSH login, firewall and fail2ban.
+
+It is meant for a freshly created VPS or server, and runs **interactively** as `root`.
+It needs only the shell and tools that come with the OS, and installs the rest.
+
+## Quickstart
+
+```sh
+curl -sL https://sot.li/hardensh | sh -s -- -r -u jay
+```
+
+This creates the sudo user `jay`, resets the `root` password and hardens the server.
+
+FreeBSD comes with `fetch` instead of `curl`:
+
+```sh
+fetch -qo - https://sot.li/hardensh | sh -s -- -r -u jay
+```
+
+> There are security risks in running a script directly from the web, as done above. Everyone does it, but consider this the warning. [Review Before Running](#review-before-running) has the careful way.
+
+## What It Changes
+
+| Area | After the run |
+| --- | --- |
+| `root` user | Cannot log in over SSH. New random password with `-r` |
+| New user | Has `sudo` access and a random password |
+| SSH | Accepts keys only, no passwords |
+| Packages | Installed packages upgraded (Linux only). curl, sudo, fail2ban and firewalld (Linux only) added |
+| Firewall | Incoming SSH, HTTP and HTTPS allowed, other services closed |
+| fail2ban | Blocks IPs after repeated failed logins |
+
+[Details of Each Step](#details-of-each-step-in-their-order-of-execution) lists the rest.
+
+## Supported Systems
+
+| OS | Supported | Last tested |
+| --- | --- | --- |
+| Debian | 13 | 13 |
+| Ubuntu | 22.04, 24.04, 26.04, 26.10 | 22.04, 24.04 |
+| Fedora | 45 | 42 |
+| Rocky Linux | 10 | 10.0 |
+| AlmaLinux | 10 | 10.0 |
+| CentOS Stream | 10 | 10 |
+| RHEL | 10 | not yet |
+| openSUSE | Leap 16.1, Tumbleweed | Tumbleweed, October 2025 (probably) |
+| FreeBSD | 14.5, 15.1, 15.2 | 14.3 |
+
+> Tested with each OS's official qcow2 file through KVM virtualisation.
 
 ## Usage
 
-- WARNING: Make sure you:
-    - Have root access to the server
-    - Have 2 ssh sessions active to the server:
-        - 1st: for running the script
-        - 2nd: for viewing script's logs and to recover from it's failure
-    - SAVE ALL CREDENTIALS SHOWN POST EXECUTION: THEY AREN'T SAVED ANYWHERE AND WON'T BE DISPLAYED AGAIN.
+### Before Running
 
-- Options:
-    - `-r`: Reset root password
-    - `-u USERNAME`: Create a new user with sudo privileges (required)
-    - `-h`: Display help message
+- Root access to the server is required.
+
+- Keep 2 SSH sessions open to the server:
+    - 1st: runs the script.
+    - 2nd: shows the log, and is the way back in if something fails.
+    - Close them only after a login with the new key works.
+
+- **SAVE ALL CREDENTIALS SHOWN ON THE SCREEN.**
+    - They are not saved anywhere and are not displayed again after the script ends.
+    - The private keys are deleted from the server when the script ends.
+
+### Review Before Running
 
 ```sh
 curl -L -o harden.sh https://sot.li/hardensh
+# FreeBSD: fetch -o harden.sh https://sot.li/hardensh
+
 cat harden.sh          # review content
 chmod +x harden.sh
 
@@ -29,146 +81,204 @@ chmod +x harden.sh
 ./harden.sh -r -u jay
 ```
 
-- Quick & Dirty:
+The script lists what it is about to do and waits for `Enter`. `Ctrl + c` cancels.
 
-    ```sh
-    curl -sL https://sot.li/hardensh | sh -s -- -r -u jay
-    ```
+### Options
 
-    > There are security risks involved with running scripts directly from web, as done above. Everyone does it; but, you have been warned.
+| Option | Effect |
+| --- | --- |
+| `-u USERNAME`, `--username USERNAME` | Create a new user with sudo privileges (required) |
+| `-r`, `--reset-root` | Reset the root password to a random value |
+| `-h`, `--help` | Display the help message |
 
-## Post Installation
+- `USERNAME`:
+    - Starts with a letter.
+    - Contains only letters, digits, `-` and `_`.
+    - Must not exist on the server yet.
 
-- Linux:
+### Log File
 
-    ```sh
-    # Check firewall status
-    sudo firewall-cmd --state && sudo firewall-cmd --list-services
+Each run writes its own log file, which holds the reason for a failure.
+Passwords and private keys are not written to it.
 
-    # Allow a port/service (e.g., dhcp)
-    sudo firewall-cmd --permanent --add-service=dhcp
+```sh
+tail -f /var/log/server-init-harden_*.log
+```
 
-    # Block a port/service (e.g., http)
-    sudo firewall-cmd --permanent --remove-service=http
+## After the Run
 
-    # List all active jails
-    sudo fail2ban-client status
+### Log In
 
-    # List all IPs banned by a jail (e.g., sshd)
-    sudo fail2ban-client status sshd
+Save the private key shown on the screen to a file on the local machine, then:
 
-    # Manually ban an IP
-    sudo fail2ban-client set sshd banip 192.0.2.1
+```sh
+chmod 600 id_jay_ed25519
+ssh -i id_jay_ed25519 jay@192.0.2.10
+```
 
-    # Manually un-ban an IP
-    sudo fail2ban-client set sshd unbanip 192.0.2.1
+- SSH asks for the key passphrase.
+- On the server, `sudo` asks for the new user's password, not the key passphrase.
 
-    # Restart fail2ban after installing nginx or haproxy, so their jails read the real log files
-    sudo systemctl restart fail2ban
-    ```
+### Firewall on Linux
 
-- FreeBSD:
+```sh
+# Check firewall status
+sudo firewall-cmd --state && sudo firewall-cmd --list-services
 
-    ```sh
-    # Show active firewall rules
-    sudo pfctl -s rules
+# Allow a port/service (e.g., dhcp)
+sudo firewall-cmd --permanent --add-service=dhcp && sudo firewall-cmd --reload
 
-    # Allow or block port/service
-    # Edit /etc/pf.conf & add/remove the port/service to the comma separated list in { }
-    #
-    # OR use the following command (e.g., also allow smtp on the http/https rule)
-    sudo sed -i.bak 's/{ http, https }/{ http, https, smtp }/' /etc/pf.conf && sudo pfctl -nf /etc/pf.conf && sudo pfctl -vvf /etc/pf.conf
+# Block a port/service (e.g., http)
+sudo firewall-cmd --permanent --remove-service=http && sudo firewall-cmd --reload
+```
 
-    # List all active Fail2ban jails
-    sudo fail2ban-client status
+### Firewall on FreeBSD
 
-    # List all IPs banned by a Fail2ban jail (e.g., sshd)
-    sudo fail2ban-client status sshd
+```sh
+# Show active firewall rules
+sudo pfctl -s rules
 
-    # Manually ban an IP
-    sudo fail2ban-client set sshd banip 192.0.2.1
+# Allow or block port/service
+# Edit /etc/pf.conf & add/remove the port/service to the comma separated list { http, https }
+#
+# OR use the following command (e.g., also allow smtp on the http/https rule)
+sudo sed -i.bak 's/{ http, https }/{ http, https, smtp }/' /etc/pf.conf && sudo pfctl -nf /etc/pf.conf && sudo pfctl -vvf /etc/pf.conf
+```
 
-    # Manually un-ban an IP
-    sudo fail2ban-client set sshd unbanip 192.0.2.1
+### Fail2ban
 
-    # Restart fail2ban after installing nginx or haproxy, so their jails read the real log files
-    sudo service fail2ban restart
-    ```
+```sh
+# List all active jails
+sudo fail2ban-client status
 
-## Status
+# List all IPs banned by a jail (e.g., sshd)
+sudo fail2ban-client status sshd
 
-Tested and working on:
+# Manually ban an IP
+sudo fail2ban-client set sshd banip 192.0.2.1
 
-- Linux:
-    - Debian 13
-    - Ubuntu 22.04, 24.04
-    - Fedora 42
-    - Rocky Linux
-    - Alma Linux
-    - CentOS Stream 10
-    - openSUSE
-- FreeBSD:
-    - FreeBSD 14.3
+# Manually un-ban an IP
+sudo fail2ban-client set sshd unbanip 192.0.2.1
 
-> Tested with each OS's official qcow2 file through KVM virtualisation.
+# Restart fail2ban after installing nginx or haproxy, so their jails read the real log files
+sudo systemctl restart fail2ban    # Linux
+sudo service fail2ban restart      # FreeBSD
+```
 
-## What does it do exactly?
+### Check the Result
 
-Depending on options chosen & OS (Linux vs FreeBSD), it does the following:
+[Lynis](https://cisofy.com/lynis/) audits the server and lists what can be hardened further. It only reports, and changes nothing. The script does not install it.
 
-1. (Optional) Resets `root` users password
-2. Creates new user & give it `sudo` privileges
-3. Generates OpenSSH keys (public & private) for the user with a passphrase: `ed25519`, plus post-quantum `ssh-mldsa44-ed25519` when supported by the server
-    - Locks `authorized_keys` against changes (`chattr +i` on Linux, `chflags schg` on FreeBSD)
-4. Updates SSH configuration to:
-    - Disable `root` login
-    - Disable password login
-    - Enable sshkey-only login
-5. Installs applications:
-    - Linux: curl, sudo, firewalld, fail2ban
-    - FreeBSD: curl, sudo, fail2ban
-6. Configures firewall which allows incoming sshd, http, https traffic & blocks everything else:
-    - Linux: `firewalld` is used as firewall
-    - FreeBSD: `pf` is used as firewall
-7. Linux: Configures `fail2ban` to with following jails (FreeBSD: `pf` table is used to block IPs):
-    - sshd
-    - nginx-botsearch
-    - nginx-http-auth
-    - nginx-limit-req
-    - haproxy-http-auth
-    - recidive
-8. Displays following on console:
-    - New root password
-    - New user name & password
-    - SSH Private & Public keys
-    - SSH Passphrase
-9. Deletes SSH Private Key from server
+```sh
+sudo lynis audit system
+```
 
-> Handling Operation Failure
->
-> - The script creates back up of each file it changes, in the same location as the original file. Backup file name: [original-name].bak.[timestamp]
-> - On failure of an operation that depends on a configuration file, the script restores the original file and restarts the relevant service.
-> - Reason for failures can be found in the log file.
+## Details of Each Step in their order of execution
+
+1. (Optional) **Resets the `root` password**
+    - Only with `-r`
+    - The new password is random and shown on the screen.
+
+2. **Creates a new user**
+    - Can run admin commands with `sudo`.
+    - Gets a random password, which `sudo` asks for.
+
+3. **Creates SSH keys for the new user**
+    - A key replaces the password at login. Unlike a password, it can't be guessed.
+    - A passphrase protects the key if the file is ever stolen.
+    - Two keys are created:
+        - **Post-quantum** `ssh-mldsa44-ed25519`: made to withstand future quantum computers. Only created when the server's OpenSSH supports it.
+        - `ed25519`: always created. It is the fallback when the server or the local machine doesn't support the post-quantum key.
+    - The server's list of accepted keys, `~/.ssh/authorized_keys`, is locked against changes.
+
+        > To add a key later, unlock it first:
+        >
+        > - Linux: `sudo chattr -i ~/.ssh/authorized_keys`
+        > - FreeBSD: `sudo chflags noschg ~/.ssh/authorized_keys`
+
+4. **Locks down SSH**
+    - `root` can no longer log in.
+    - Only keys are accepted, no passwords.
+
+5. **Updates the server and installs the tools**
+    - Linux: installed packages are upgraded first.
+    - Adds `curl`, `sudo`, `fail2ban` and, on Linux, `firewalld`.
+    - Debian and Ubuntu: the time zone is set to UTC, so that no package stops the installation to ask for it.
+
+6. **Turns on the firewall**
+    - Blocks incoming connections, except on these ports:
+        - `22`: SSH
+        - `80`: HTTP
+        - `443`: HTTPS
+    - Connections from the server to the internet still work.
+    - Linux uses `firewalld`, which replaces `ufw`. FreeBSD uses `pf`.
+
+7. **Blocks attackers with fail2ban**
+    - An IP address that fails too often is banned for a while.
+    - SSH is protected right away.
+    - nginx and haproxy are protected once they are installed and [fail2ban is restarted](#fail2ban).
+
+8. **Shows all passwords and keys, then deletes the private keys from the server**
+    - The copy on the screen is the only one left.
+
+These are the fail2ban rules. A "jail" is the name fail2ban uses for a rule:
+
+| Jail | Stops | Banned after | Ban time |
+| --- | --- | --- | --- |
+| `sshd` | Guessing SSH logins | 5 failures in 10 minutes | 1 hour |
+| `nginx-http-auth` | Guessing website logins | 3 failures in 10 minutes | 6 hours |
+| `nginx-botsearch` | Bots looking for weak pages | 5 failures in 10 minutes | 6 hours |
+| `nginx-limit-req` | Too many requests | 10 failures in 10 minutes | 6 hours |
+| `haproxy-http-auth` | Guessing website logins | 3 failures in 10 minutes | 6 hours |
+| `recidive` | Repeat offenders | 3 bans in 1 day | 1 week |
+
+### When a Step Fails
+
+- **The script stops**:
+    - Steps that already finished stay in place.
+    - The [log file](#log-file) shows the reason.
+
+- **The failed step puts its old settings back**:
+    - Applies to SSH and fail2ban, and to the firewall on FreeBSD.
+    - Before changing an existing config file, the script saves a copy next to it. The name ends in `.bak.` and the date and time, such as `jail.local.bak.2026-01-31-10-30-00`.
+    - If the new settings don't work, the copy is put back and the service is restarted.
+    - If there was no file before, the new one is deleted.
+
+- **The post-quantum key falls back to `ed25519`**:
+    - If the post-quantum key can't be created, the script shows a warning and continues with the `ed25519` key only.
+    - If the `ed25519` key can't be created, the script stops before changing the SSH settings, so the existing login still works.
+
+- **The private keys are deleted from the server**:
+    - This also happens when the script fails or is cancelled with `Ctrl + c`.
+    - If they were already shown, the copy on the screen is the only one left.
+    - The public keys stay in `~/.ssh/authorized_keys`, so a saved private key still works.
+
+- **Small problems only show a message**, and the script continues:
+    - The `root` password can't be reset.
+    - `authorized_keys` can't be locked.
+    - The server's public IP can't be found, so fail2ban can't exclude it from bans.
+
+Bugs can be reported in the [issue tracker](https://github.com/pratiktri/server-init-harden/issues/new). The log file helps.
+
+## Background
 
 ### Why `firewalld` and not `ufw`?
 
-- `firewalld` is default firewall on Rocky Linux, SUSE, Fedora, RHEL
-- Commands for basic administration are similar to that of `ufw`
-- Comes with a lot more power when needed
+- It is the default firewall on Rocky Linux, SUSE, Fedora and RHEL.
+- Commands for basic administration are similar to those of `ufw`.
+- It comes with a lot more power when needed.
+
+### Why a Shell Script?
+
+Because it can run without any other dependencies. Every OS has a shell builtin, except Windows, which needs WSL. Copy the script and run it. Quick and easy.
+
+Ansible CAN do everything this script does. It takes knowing how Ansible works (not trivial) and having its _control node_ installed on the local machine.
+
+Personally, writing the script has given me a deeper understanding of cloud security, and of the similarities and differences between Unix-like operating systems.
+
+Most VPS providers support cloud-init, which doesn't give as much control as this script does, but makes it _trivial_ to accomplish 80% of it...
 
 ## To-do
 
-- [ ] LUKS encryption
-- [ ] Unattended-updates if distro supports it (do it during installations)
-- [ ] Layer 2 security: Midtier: OSSEC
-- [ ] Audit: Lynis
-- [ ] Monitoring + Alerts: Goaccess???
-- [ ] Backups: ???
-
-## Retrospect: Why a script?
-
-You CAN do everything this script does with Ansible. That is, if you know how it works (not trivial) and have it's *control node* installed on your local machine. I don't.
-
-Personally, writing the script has given me deeper understanding of cloud security and about the similarities (and differences) between Unix-like operating systems.
-
-That said, the quirks of shell scripting is tiring to keep up with. Also, most VPS providers support cloud-init. Cloud-init can't do everything the script does; but it's *trivial* to accomplish 80% of it using cloud-init. That makes it worthwhile to learn and use.
+- [ ] cloud-init configuration to do what the script does
+- [ ] Unattended security updates, where the distro supports it
