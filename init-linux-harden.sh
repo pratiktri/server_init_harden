@@ -834,7 +834,7 @@ EOF
         run_logged pfctl -vvf "$PF_CONF_FILE"
     command_status=$?
 
-    # On config success, enable PF & pflog on boot
+    # On config success, enable PF on boot
     if [ $command_status -eq 0 ]; then
         run_logged pfctl -e
 
@@ -850,15 +850,6 @@ EOF
         if ! pfctl -s info 2>&1 | grep -q "Enabled"; then
             log "ERROR" "Failed to start pf after loading [ $PF_CONF_FILE ]"
             return 1
-        fi
-
-        # Logging only, so a pflog problem is not fatal
-        run_logged sysrc pflog_enable="YES" &&
-            run_logged sysrc pflog_logfile="/var/log/pflog" &&
-            run_logged service pflog start
-        pflog_status=$?
-        if [ $pflog_status -ne 0 ]; then
-            log "WARNING" "Failed to enable packet logging with pflog"
         fi
 
         file_log "SUCCESS" "Configured pf"
