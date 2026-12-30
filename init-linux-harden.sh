@@ -2,9 +2,18 @@
 # Hardens a new server on first boot: user, SSH keys, sshd, firewall and fail2ban
 # Runs once as root and must stay POSIX sh: it is piped into dash and FreeBSD sh
 
-SSHD_CONFIG_FILE="/etc/ssh/sshd_config.d/00-hardening.conf"
+SSHD_CONFIG_DIR="/etc/ssh/sshd_config.d"
+SSHD_CONFIG_FILE="$SSHD_CONFIG_DIR/00-hardening.conf"
 SSHD_MAIN_CONFIG="/etc/ssh/sshd_config"
 PF_CONF_FILE="/etc/pf.conf"
+
+# Written to SSHD_CONFIG_FILE, then compared with what sshd reports
+SSHD_SETTINGS="PermitRootLogin no
+PasswordAuthentication no
+PubkeyAuthentication yes
+AuthorizedKeysFile .ssh/authorized_keys
+MaxAuthTries 5
+KbdInteractiveAuthentication no"
 
 SCRIPT_NAME=server-init-harden
 SCRIPT_VERSION=3.7
@@ -103,14 +112,6 @@ parse_and_validate_args() {
 ###########################################################################################
 ###################################### HELPER FUNCTIONS ###################################
 
-create_log_file() {
-    if [ ! -d "/var/log" ]; then
-        mkdir -p "/var/log"
-    fi
-
-    touch "$LOG_FILE_NAME"
-}
-
 file_log() {
     # $1: Log level
     # $2: Log message
@@ -124,10 +125,10 @@ console_log() {
     # $2: Log message
 
     case "$1" in
-    Success | SUCCESS) printf "[\033[0;32m  DONE  \033[0m] %s\n" "$2" ;;
-    Error | ERROR) printf "[\033[0;31m  FAIL  \033[0m] %s\n" "$2" >&2 ;;
-    Warning | WARNING) printf "[\033[0;33m  WARN  \033[0m] %s\n" "$2" ;;
-    Info | INFO) printf "[\033[0;34m  INFO  \033[0m] %s\n" "$2" ;;
+    SUCCESS) printf "[\033[0;32m  DONE  \033[0m] %s\n" "$2" ;;
+    ERROR) printf "[\033[0;31m  FAIL  \033[0m] %s\n" "$2" >&2 ;;
+    WARNING) printf "[\033[0;33m  WARN  \033[0m] %s\n" "$2" ;;
+    INFO) printf "[\033[0;34m  INFO  \033[0m] %s\n" "$2" ;;
     CREDENTIALS) printf "[\033[0;35m  CREDS \033[0m] %s\n" "$2" ;;
     *) printf "[     ] %s\n" "$2" ;;
     esac
@@ -147,6 +148,10 @@ run_logged() {
     run_status=$?
     file_log "INFO" "Ran [ $* ], exit $run_status: $output"
     return $run_status
+}
+
+is_freebsd() {
+    [ "$(uname -s)" = "FreeBSD" ]
 }
 
 backup_file() {
@@ -189,9 +194,9 @@ restore_file() {
 
 set_password() {
     # $1: user, $2: password. The password goes in on stdin, because run_logged logs arguments
-    if command -v pw >/dev/null 2>&1; then # FreeBSD
+    if is_freebsd; then
         printf '%s\n' "$2" | run_logged pw usermod "$1" -h 0
-    else # Linux
+    else
         printf '%s\n%s\n' "$2" "$2" | run_logged passwd "$1"
     fi
 }
@@ -238,10 +243,8 @@ print_operation_details() {
         echo "    [-r]: root password will be reset"
     fi
 
-    if [ -n "$USERNAME" ]; then
-        echo "    [-u $USERNAME]: New user $USERNAME will be created"
-        echo "    [-u $USERNAME]: New SSH key will be generated for $USERNAME"
-    fi
+    echo "    [-u $USERNAME]: New user $USERNAME will be created"
+    echo "    [-u $USERNAME]: New SSH key will be generated for $USERNAME"
 
     echo "    SSH: login to root account will be disabled"
     echo "    SSH: can only login using generated SSH keys"
@@ -260,73 +263,13 @@ print_log_file_details() {
     echo "WARNING: Save the credentials. CREDENTIALS WILL NOT BE SHOWN AGAIN."
 }
 
-formatted_execution_duration() {
-    end_time=$(date +%s)
-    duration=$((end_time - START_TIME))
-    days=$((duration / 86400))
-    hours=$(((duration % 86400) / 3600))
-    minutes=$(((duration % 3600) / 60))
-    seconds=$((duration % 60))
-
-    if [ $days -gt 0 ]; then
-        echo "${days}d ${hours}h ${minutes}m ${seconds}s"
-    elif [ $hours -gt 0 ]; then
-        echo "${hours}h ${minutes}m ${seconds}s"
-    elif [ $minutes -gt 0 ]; then
-        echo "${minutes}m ${seconds}s"
-    else
-        echo "${seconds}s"
-    fi
-}
-
 manage_service() {
-    service_name="$1"
-    action="$2" # start, stop, restart, enable
-
-    command_status=0
-
-    # Try systemctl first (systemd)
+    # $1: service, $2: start, stop, restart, enable or disable
     if command -v systemctl >/dev/null 2>&1; then
-        file_log "INFO" "Using systemctl for $service_name $action"
-        run_logged systemctl "$action" "$service_name"
-        command_status=$?
-        return $command_status
+        run_logged systemctl "$2" "$1"
+    else
+        run_logged service "$1" "$2"
     fi
-
-    # Try service command
-    if command -v service >/dev/null 2>&1; then
-        file_log "INFO" "Using service command for $service_name $action"
-        run_logged service "$service_name" "$action"
-        command_status=$?
-        return $command_status
-    fi
-
-    # Try init.d script
-    if [ -x "/etc/init.d/$service_name" ]; then
-        file_log "INFO" "Using init.d script for $service_name $action"
-        case "$action" in
-        enable)
-            # Try to enable using chkconfig if available
-            if command -v chkconfig >/dev/null 2>&1; then
-                run_logged chkconfig "$service_name" on
-                command_status=$?
-                return $command_status
-            elif command -v update-rc.d >/dev/null 2>&1; then
-                run_logged update-rc.d "$service_name" defaults
-                command_status=$?
-                return $command_status
-            fi
-            ;;
-        *)
-            run_logged "/etc/init.d/$service_name" "$action"
-            command_status=$?
-            return $command_status
-            ;;
-        esac
-    fi
-
-    file_log "ERROR" "Failed to find a service manager for [ $service_name ]"
-    return 1
 }
 
 ###########################################################################################
@@ -356,9 +299,9 @@ revert_create_user() {
     # Check if the user exists before attempting to remove
     if id "$USERNAME" >/dev/null 2>&1; then
         # Remove user and its home directory
-        if command -v pw >/dev/null 2>&1; then # FreeBSD
+        if is_freebsd; then
             run_logged pw userdel "$USERNAME" -r
-        else # Linux
+        else
             run_logged userdel -r "$USERNAME"
         fi
         command_status=$?
@@ -379,14 +322,12 @@ create_user() {
     # Generate a 15-character random password
     USER_PASSWORD=$(generate_password)
 
-    if command -v pw >/dev/null 2>&1; then
-        # FreeBSD
+    if is_freebsd; then
         # No usable password until the generated one is set below
         run_logged pw useradd "$USERNAME" -m -w no &&
             set_password "$USERNAME" "$USER_PASSWORD"
         command_status=$?
     else
-        # Linux
         sed -i.bak 's/^\(USERGROUPS_ENAB\s\).*/\1yes/' /etc/login.defs >/dev/null 2>&1 && rm -f /etc/login.defs.bak >/dev/null 2>&1
         run_logged useradd -m "$USERNAME" &&
             set_password "$USERNAME" "$USER_PASSWORD"
@@ -407,28 +348,22 @@ user_privileged_access() {
     log "INFO" "Granting sudo access to [ $USERNAME ]"
 
     if ! getent group wheel >/dev/null 2>&1 && ! getent group sudo >/dev/null 2>&1; then
-        if command -v pw >/dev/null 2>&1; then # FreeBSD
-            run_logged pw groupadd wheel
-        else
-            run_logged groupadd wheel
-        fi
+        run_logged groupadd wheel
         command_status=$?
     fi
 
     if getent group wheel >/dev/null 2>&1; then
-        if command -v pw >/dev/null 2>&1; then # FreeBSD
+        if is_freebsd; then
             sudoers_dir="/usr/local/etc/sudoers.d"
             run_logged pw groupmod wheel -m "$USERNAME"
             command_status=$?
-        else # Fedora, RHEL, SUSE, Arch
+        else
             sudoers_dir="/etc/sudoers.d"
             run_logged usermod -aG wheel "$USERNAME"
             command_status=$?
         fi
 
-        if [ ! -d "$sudoers_dir" ]; then
-            mkdir -p "$sudoers_dir" >/dev/null
-        fi
+        mkdir -p "$sudoers_dir" >/dev/null
 
         if ! sudoers_output=$({ echo "%wheel ALL=(ALL) ALL" >"$sudoers_dir"/wheel && chmod 0440 "$sudoers_dir"/wheel; } 2>&1); then
             command_status=1
@@ -487,7 +422,7 @@ generate_ssh_key_pair() {
 
 lock_authorized_keys() {
     # FreeBSD: chflags, Linux: chattr
-    if command -v chflags >/dev/null 2>&1; then
+    if is_freebsd; then
         lock_command="chflags schg"
         unlock_command="chflags noschg"
     else
@@ -508,8 +443,6 @@ lock_authorized_keys() {
 generate_ssh_key() {
     log "INFO" "Generating SSH keys for [ $USERNAME ]"
 
-    SSH_PQ_KEY_FILE=""
-
     user_group=$(id -gn "$USERNAME")
 
     # Create .ssh directory & set proper permissions
@@ -518,19 +451,17 @@ generate_ssh_key() {
     if [ ! -d "$home_dir" ]; then
         log "ERROR" "Failed to find the home directory of [ $USERNAME ]"
         return 1
-    else
-        if ! { mkdir -p "$SSH_DIR" && chown "$USERNAME:$user_group" "$SSH_DIR" && chmod 700 "$SSH_DIR"; }; then
-            log "ERROR" "Failed to set up [ $SSH_DIR ]"
-            return 1
-        fi
-        file_log "INFO" "Created [ $SSH_DIR ]"
     fi
+    if ! { mkdir -p "$SSH_DIR" && chown "$USERNAME:$user_group" "$SSH_DIR" && chmod 700 "$SSH_DIR"; }; then
+        log "ERROR" "Failed to set up [ $SSH_DIR ]"
+        return 1
+    fi
+    file_log "INFO" "Created [ $SSH_DIR ]"
 
     # Generate passphrase
     SSH_KEY_PASSPHRASE=$(generate_password)
 
-    key_name="id_${USERNAME}_ed25519"
-    SSH_KEY_FILE="$SSH_DIR/$key_name"
+    SSH_KEY_FILE="$SSH_DIR/id_${USERNAME}_ed25519"
     AUTHORIZED_KEYS="$SSH_DIR/authorized_keys"
 
     # Generate the SSH key
@@ -539,8 +470,7 @@ generate_ssh_key() {
     fi
 
     if supports_pq_user_key; then
-        pq_key_name="id_${USERNAME}_mldsa44_ed25519"
-        SSH_PQ_KEY_FILE="$SSH_DIR/$pq_key_name"
+        SSH_PQ_KEY_FILE="$SSH_DIR/id_${USERNAME}_mldsa44_ed25519"
         if ! generate_ssh_key_pair mldsa44-ed25519 "$SSH_PQ_KEY_FILE"; then
             SSH_PQ_KEY_FILE=""
             log "WARNING" "Skipped the post-quantum SSH key, continuing with the Ed25519 key only"
@@ -561,10 +491,6 @@ generate_ssh_key() {
     lock_authorized_keys
 
     log "SUCCESS" "Generated SSH keys for [ $USERNAME ]"
-    log "INFO" "Key path: [ $SSH_KEY_FILE ]"
-    if [ -n "$SSH_PQ_KEY_FILE" ]; then
-        log "INFO" "Post-quantum key path: [ $SSH_PQ_KEY_FILE ]"
-    fi
     log "INFO" "Authorized keys path: [ $AUTHORIZED_KEYS ]"
 
     print_ssh_keys
@@ -572,33 +498,9 @@ generate_ssh_key() {
 }
 
 sshd_config_includes_hardening_first() {
-    awk -v target="$SSHD_CONFIG_FILE" '
-        BEGIN {
-            folder = target
-            sub(/\/[^\/]*$/, "", folder)
-            base = folder
-            sub(/\/[^\/]*$/, "", base)
-            base = base "/"
-        }
-        /^[[:space:]]*(#|$)/ { next }
-        {
-            active = 1
-            line = $0
-            sub(/^[[:space:]]+/, "", line)
-            sub(/[[:space:]]+$/, "", line)
-            if (tolower(line) !~ /^include([[:space:]]*=|[[:space:]]+)/) exit 1
-            sub(/^[^[:space:]=]+[[:space:]]*=?[[:space:]]*/, "", line)
-            gsub(/"/, "", line)
-            n = split(line, paths, /[[:space:]]+/)
-            for (i = 1; i <= n; i++) {
-                path = paths[i]
-                if (substr(path, 1, 1) != "/") path = base path
-                if (path == folder "/*.conf" || path == target) found = 1
-            }
-            exit found ? 0 : 1
-        }
-        END { if (!active) exit 1 }
-    ' "$SSHD_MAIN_CONFIG"
+    # Anything else gets our own Include on top, which is harmless when redundant
+    first_setting=$(grep -Ev '^[[:space:]]*(#|$)' "$SSHD_MAIN_CONFIG" | head -n 1)
+    [ "$first_setting" = "Include $SSHD_CONFIG_DIR/*.conf" ]
 }
 
 verify_ssh_hardening() {
@@ -608,48 +510,27 @@ verify_ssh_hardening() {
     fi
 
     while read -r keyword expected; do
-        actual=$(printf '%s\n' "$output" | awk -v keyword="$keyword" '
-            tolower($1) == tolower(keyword) {
-                sub(/^[^[:space:]]+[[:space:]]*/, "")
-                print
-                exit
-            }')
+        actual=$(printf '%s\n' "$output" | grep -i "^$keyword " | cut -d' ' -f2-)
         if [ "$actual" != "$expected" ]; then
             log "ERROR" "Failed to apply SSH setting [ $keyword ]: it is [ $actual ], expected [ $expected ]"
             return 1
         fi
     done <<EOF
-PermitRootLogin no
-PasswordAuthentication no
-PubkeyAuthentication yes
-AuthorizedKeysFile .ssh/authorized_keys
-MaxAuthTries 5
-KbdInteractiveAuthentication no
+$SSHD_SETTINGS
 EOF
 }
 
 harden_ssh_config() {
     log "INFO" "Hardening SSH"
 
-    sshd_config_dir=$(dirname "$SSHD_CONFIG_FILE")
-    SSH_CONFIG_BACKUP_FILE=""
     SSHD_CONFIG_BACKUP_FILE=""
 
-    if [ ! -d "$sshd_config_dir" ]; then
-        mkdir -p "$sshd_config_dir" >/dev/null 2>&1
-    fi
+    mkdir -p "$SSHD_CONFIG_DIR" >/dev/null 2>&1
 
     backup_file "$SSHD_CONFIG_FILE" || return 1
     SSH_CONFIG_BACKUP_FILE="$BACKUP_FILE"
 
-    cat >"$SSHD_CONFIG_FILE" <<EOF
-PermitRootLogin no
-PasswordAuthentication no
-PubkeyAuthentication yes
-AuthorizedKeysFile .ssh/authorized_keys
-MaxAuthTries 5
-KbdInteractiveAuthentication no
-EOF
+    printf '%s\n' "$SSHD_SETTINGS" >"$SSHD_CONFIG_FILE"
 
     if [ -f "$SSHD_MAIN_CONFIG" ] && ! sshd_config_includes_hardening_first; then
         if ! backup_file "$SSHD_MAIN_CONFIG"; then
@@ -658,16 +539,12 @@ EOF
         fi
         SSHD_CONFIG_BACKUP_FILE="$BACKUP_FILE"
 
-        sshd_config_tmp="${SSHD_MAIN_CONFIG}.tmp.${TIMESTAMP}"
         if {
             printf 'Include %s\n' "$SSHD_CONFIG_FILE"
-            cat "$SSHD_MAIN_CONFIG"
-        } >"$sshd_config_tmp" &&
-            cat "$sshd_config_tmp" >"$SSHD_MAIN_CONFIG"; then
-            rm -f "$sshd_config_tmp"
+            cat "$SSHD_CONFIG_BACKUP_FILE"
+        } >"$SSHD_MAIN_CONFIG"; then
             log "INFO" "Added Include for [ $SSHD_CONFIG_FILE ] to the top of [ $SSHD_MAIN_CONFIG ]"
         else
-            rm -f "$sshd_config_tmp"
             log "ERROR" "Failed to add Include to [ $SSHD_MAIN_CONFIG ]"
             revert_ssh_config_changes
             return 1
@@ -710,7 +587,7 @@ revert_ssh_config_changes() {
     fi
 
     # Try restarting SSH with original config
-    if manage_service sshd restart >/dev/null 2>&1 || manage_service ssh restart >/dev/null 2>&1; then
+    if manage_service sshd restart || manage_service ssh restart; then
         if [ "$revert_status" -eq 0 ]; then
             log "INFO" "Restarted sshd with the original configuration"
         else
@@ -763,13 +640,12 @@ install_packages() {
     log "INFO" "Installing packages (~5 minutes)"
 
     linux_only_packages="firewalld fail2ban"
-    freebsd_only_packages=""
     common_packages="curl sudo"
 
     # Detect the package manager and OS
     # shellcheck source=/dev/null
     os_id=$(. /etc/os-release 2>/dev/null && echo "$ID")
-    if [ -f /etc/debian_version ] || [ -f /etc/ubuntu_version ]; then # Debian/Ubuntu
+    if [ -f /etc/debian_version ]; then # Debian/Ubuntu
         # Don't let timezone setting stop installation: make UTC server's timezone
         ln -fs /usr/share/zoneinfo/UTC /etc/localtime >/dev/null 2>&1
         log "WARNING" "Set the server timezone to UTC, so no package asks for it"
@@ -803,7 +679,7 @@ install_packages() {
             run_logged dnf upgrade -y &&
             run_logged dnf install -y $common_packages $linux_only_packages
         command_status=$?
-    elif [ -f /etc/SuSE-release ] || [ -f /etc/SUSE-brand ] || command -v zypper >/dev/null 2>&1; then # SUSE
+    elif command -v zypper >/dev/null 2>&1; then # SUSE
         file_log "INFO" "Installing $common_packages $linux_only_packages using zypper"
         run_logged zypper --non-interactive refresh
         command_status=$?
@@ -816,13 +692,13 @@ install_packages() {
             run_zypper install -y $common_packages $linux_only_packages
             command_status=$?
         fi
-    elif [ -f /etc/arch-release ] || command -v pacman >/dev/null 2>&1; then # Arch Linux
+    elif command -v pacman >/dev/null 2>&1; then # Arch Linux
         file_log "INFO" "Installing $common_packages $linux_only_packages using pacman"
         # shellcheck disable=SC2086
         run_logged pacman -Sy &&
             run_logged pacman -S --noconfirm $common_packages $linux_only_packages
         command_status=$?
-    elif [ "$(uname -s)" = "FreeBSD" ]; then # FreeBSD
+    elif is_freebsd; then
         # First run bootstraps pkg, which asks a question unless ASSUME_ALWAYS_YES is set
         run_logged env ASSUME_ALWAYS_YES=yes pkg update
         command_status=$?
@@ -956,8 +832,8 @@ pass in inet proto icmp from any to any icmp-type echoreq keep state
 pass in inet6 proto icmp6 from any to any icmp6-type { echoreq, neighbrsol, neighbradv, routeradv } keep state
 EOF
 
-    run_logged manage_service pf enable &&
-        run_logged manage_service pf start
+    manage_service pf enable &&
+        manage_service pf start
 
     # Verify rules and load configuration
     run_logged pfctl -nf "$PF_CONF_FILE" &&
@@ -1010,7 +886,7 @@ EOF
             fi
         else
             # There was no pf.conf before: turn PF off and remove the new file
-            run_logged manage_service pf stop
+            manage_service pf stop
 
             run_logged sysrc pf_enable="NO"
 
@@ -1030,16 +906,12 @@ EOF
 configure_firewall() {
     log "INFO" "Configuring firewall"
 
-    if command -v firewall-cmd >/dev/null 2>&1; then # Linux
-        configure_firewall_linux
-        command_status=$?
-    elif [ "$(uname -s)" = "FreeBSD" ]; then # FreeBSD
+    if is_freebsd; then
         configure_firewall_freebsd
-        command_status=$?
     else
-        log "ERROR" "Failed to find firewalld or pf"
-        return 1
+        configure_firewall_linux
     fi
+    command_status=$?
 
     if [ $command_status -eq 0 ]; then
         log "SUCCESS" "Configured firewall"
@@ -1199,9 +1071,8 @@ maxretry = 3
 EOF
 
     # FreeBSD specific ban-actions
-    if [ -f "$PF_CONF_FILE" ]; then
-        sed -i.bak -E 's/(^banaction = )firewallcmd.*/\1pf[actiontype=<allports>]/' "$JAIL_LOCAL"
-        sed -i.bak -E 's/(^banaction_allports = )firewallcmd.*/\1pf[actiontype=<allports>]/' "$JAIL_LOCAL"
+    if is_freebsd; then
+        sed -i.bak -E 's/(^banaction(_allports)? = )firewallcmd.*/\1pf[actiontype=<allports>]/' "$JAIL_LOCAL"
         rm "$JAIL_LOCAL".bak >/dev/null 2>&1
     fi
 
@@ -1222,8 +1093,8 @@ EOF
     fi
 
     run_logged fail2ban-client -t &&
-        run_logged manage_service fail2ban enable &&
-        run_logged manage_service fail2ban restart
+        manage_service fail2ban enable &&
+        manage_service fail2ban restart
     command_status=$?
 
     if [ $command_status -ne 0 ]; then
@@ -1240,13 +1111,11 @@ fail2ban_freebsd_pf_conf() {
     pf_f2b_backup_file="$BACKUP_FILE"
 
     # Add fail2ban anchor to PF configuration
-    if ! grep -Fq 'anchor "f2b/*"' "$PF_CONF_FILE" 2>/dev/null; then
-        cat <<EOF >>"$PF_CONF_FILE"
+    cat <<EOF >>"$PF_CONF_FILE"
 
 # Fail2ban anchor: its tables and block rules live inside the anchor
 anchor "f2b/*"
 EOF
-    fi
 
     # Verify rules and load configuration
     run_logged pfctl -nf "$PF_CONF_FILE" &&
@@ -1274,10 +1143,7 @@ EOF
 configure_fail2ban() {
     log "INFO" "Configuring fail2ban"
 
-    if command -v firewall-cmd >/dev/null 2>&1; then # Linux
-        fail2ban_jail_settings "/etc/fail2ban/jail.local"
-        command_status=$?
-    elif [ -f "$PF_CONF_FILE" ]; then # FreeBSD
+    if is_freebsd; then
         if fail2ban_jail_settings "/usr/local/etc/fail2ban/jail.local"; then
             # Perform additional pf specific configuration
             fail2ban_freebsd_pf_conf
@@ -1285,6 +1151,9 @@ configure_fail2ban() {
         else
             command_status=1
         fi
+    else
+        fail2ban_jail_settings "/etc/fail2ban/jail.local"
+        command_status=$?
     fi
 
     if [ "$command_status" -eq 0 ]; then
@@ -1343,11 +1212,9 @@ print_credentials_and_clean_up() {
         echo
     fi
 
-    if [ -n "$USERNAME" ]; then
-        echo "New user: $USERNAME"
-        echo "New user password: $USER_PASSWORD"
-        echo
-    fi
+    echo "New user: $USERNAME"
+    echo "New user password: $USER_PASSWORD"
+    echo
 
     print_ssh_keys
     delete_private_keys
@@ -1374,7 +1241,7 @@ main() {
     trap 'on_signal 143' TERM
 
     parse_and_validate_args "$@"
-    create_log_file
+    touch "$LOG_FILE_NAME"
     clear
 
     print_operation_details
@@ -1390,57 +1257,29 @@ main() {
     fi
 
     # Log script start
-    START_TIME=$(date +%s)
+    start_time=$(date +%s)
     log "INFO" "Starting $SCRIPT_NAME v$SCRIPT_VERSION"
 
-    # Step 1: Reset root password if requested
+    # Reset root password if requested
     if [ "$RESET_ROOT" = true ]; then
         reset_root_password
         # Continue regardless of error
     fi
 
-    # Step 2: Create new user
-    if ! create_user; then
+    # Every other step needs the one before it, so stop at the first failure
+    if ! { create_user &&
+        user_privileged_access &&
+        generate_ssh_key &&
+        harden_ssh_config &&
+        install_packages &&
+        configure_firewall &&
+        configure_fail2ban; }; then
         print_log_file_details
-        return 1 # Abort on error
-    fi
-    if ! user_privileged_access; then
-        print_log_file_details
-        return 1 # Abort on error
-    fi
-
-    # Step 3: Generate SSH key for user
-    if ! generate_ssh_key "$USERNAME"; then
-        print_log_file_details
-        return 1 # Abort on error
+        return 1
     fi
 
-    # Step 4: Configure SSH
-    if ! harden_ssh_config; then
-        print_log_file_details
-        return 1 # Abort on error
-    fi
-
-    # Step 5: Install required packages
-    if ! install_packages; then
-        print_log_file_details
-        return 1 # Abort on error
-    fi
-
-    # Step 6: Configure Firewall
-    if ! configure_firewall; then
-        print_log_file_details
-        return 1 # Abort on error
-    fi
-
-    # Step 7: Configure Fail2ban
-    if ! configure_fail2ban; then
-        print_log_file_details
-        return 1 # Abort on error
-    fi
-
-    formatted_duration=$(formatted_execution_duration)
-    log "SUCCESS" "Finished in $formatted_duration"
+    duration=$(($(date +%s) - start_time))
+    log "SUCCESS" "Finished in $((duration / 60))m $((duration % 60))s"
 
     print_log_file_details
     print_credentials_and_clean_up
