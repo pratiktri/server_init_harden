@@ -66,15 +66,14 @@ parse_and_validate_args() {
             # Validate username format
             case "$2" in
             "" | [!a-zA-Z]* | *[!a-zA-Z0-9_-]*)
-                console_log "ERROR" "Invalid username"
-                file_log "ERROR" "Invalid username. Must start with a letter and contain alphanumeric characters, hyphens, underscores."
+                console_log "ERROR" "Invalid username [ $2 ]: it must start with a letter and contain only alphanumeric characters, hyphens and underscores"
                 exit 1
                 ;;
             esac
 
             # Check if username already exists
             if id -u "$2" >/dev/null 2>&1; then
-                console_log "ERROR" "User $2 already exists"
+                console_log "ERROR" "User [ $2 ] already exists"
                 exit 1
             fi
 
@@ -89,15 +88,14 @@ parse_and_validate_args() {
             usage
             ;;
         *)
-            console_log "ERROR" "Unknown option: $1"
-            file_log "ERROR" "Unknown option: $1"
+            console_log "ERROR" "Unknown option [ $1 ]"
             exit 1
             ;;
         esac
     done
 
     if [ -z "$USERNAME" ]; then
-        console_log "ERROR" "Please provide a user name: e.g., [$0 --username jay]"
+        console_log "ERROR" "Missing username, use for example: $0 --username jay"
         exit 1
     fi
 }
@@ -130,9 +128,15 @@ console_log() {
     Error | ERROR) printf "[\033[0;31m  FAIL  \033[0m] %s\n" "$2" >&2 ;;
     Warning | WARNING) printf "[\033[0;33m  WARN  \033[0m] %s\n" "$2" ;;
     Info | INFO) printf "[\033[0;34m  INFO  \033[0m] %s\n" "$2" ;;
-    CREDENTIALS) printf "[\033[0;30m  CREDS \033[0m] %s\n" "$2" ;;
+    CREDENTIALS) printf "[\033[0;35m  CREDS \033[0m] %s\n" "$2" ;;
     *) printf "[     ] %s\n" "$2" ;;
     esac
+}
+
+log() {
+    # Console and log file. $3 (optional): detail for the log file only
+    console_log "$1" "$2"
+    file_log "$1" "$2${3:+: $3}"
 }
 
 log_credentials() {
@@ -269,7 +273,7 @@ manage_service() {
         esac
     fi
 
-    file_log "ERROR" "No suitable service manager found for $service_name"
+    file_log "ERROR" "Failed to find a service manager for [ $service_name ]"
     return 1
 }
 
@@ -277,8 +281,7 @@ manage_service() {
 ###################################### OPERATIONS #########################################
 
 reset_root_password() {
-    console_log "INFO" "Resetting root password..."
-    file_log "INFO" "Attempting to reset root password"
+    log "INFO" "Resetting root password"
 
     ROOT_PASSWORD=$(generate_password)
 
@@ -294,19 +297,16 @@ reset_root_password() {
 
     if [ $command_status -ne 0 ]; then
         ROOT_PASSWORD=""
-        console_log "ERROR" "Failed to reset root password"
-        file_log "ERROR" "Failed to reset root password"
+        log "ERROR" "Failed to reset root password"
         return 1
     else
-        console_log "SUCCESS" "Root password reset"
-        file_log "SUCCESS" "Root password reset"
+        log "SUCCESS" "Reset root password"
         log_credentials "New root password: [ $ROOT_PASSWORD ]"
     fi
 }
 
 revert_create_user() {
-    console_log "INFO" "Attempting to remove user [ $USERNAME ]"
-    file_log "INFO" "Attempting to remove user [ $USERNAME ]"
+    log "INFO" "Removing user [ $USERNAME ]"
 
     # Check if the user exists before attempting to remove
     if id "$USERNAME" >/dev/null 2>&1; then
@@ -320,21 +320,17 @@ revert_create_user() {
         file_log "INFO" "$output"
 
         if [ $command_status -eq 0 ]; then
-            console_log "INFO" "User [ $USERNAME ] and home directory removed"
-            file_log "INFO" "User [ $USERNAME ] and home directory removed"
+            log "INFO" "Removed user [ $USERNAME ] and its home directory"
         else
-            console_log "ERROR" "Failed to remove user [ $USERNAME ]"
-            file_log "ERROR" "Failed to remove user [ $USERNAME ]"
+            log "ERROR" "Failed to remove user [ $USERNAME ]"
         fi
     else
-        console_log "WARNING" "No user [ $USERNAME ] found to remove"
-        file_log "WARNING" "No user $USERNAME found to remove"
+        log "WARNING" "No user [ $USERNAME ] found to remove"
     fi
 }
 
 create_user() {
-    console_log "INFO" "Creating user [ $USERNAME ]..."
-    file_log "INFO" "Creating user [ $USERNAME ]"
+    log "INFO" "Creating user [ $USERNAME ]"
 
     # Generate a 15-character random password
     USER_PASSWORD=$(generate_password)
@@ -354,20 +350,17 @@ create_user() {
     file_log "INFO" "$output"
 
     if [ $command_status -eq 0 ]; then
-        file_log "SUCCESS" "Created user [ $USERNAME ]"
-        console_log "SUCCESS" "Created user [ $USERNAME ]"
+        log "SUCCESS" "Created user [ $USERNAME ]"
         log_credentials "$USERNAME's password [ $USER_PASSWORD ]"
     else
-        console_log "ERROR" "Failed to create user [ $USERNAME ]"
-        file_log "ERROR" "Failed to create user [ $USERNAME ]"
+        log "ERROR" "Failed to create user [ $USERNAME ]"
         revert_create_user
         return 1
     fi
 }
 
 user_privileged_access() {
-    file_log "INFO" "Granting privileged access (sudo) to [ $USERNAME ]"
-    console_log "INFO" "Granting privileged access (sudo) to [ $USERNAME ]"
+    log "INFO" "Granting sudo access to [ $USERNAME ]"
 
     if ! getent group wheel >/dev/null 2>&1 && ! getent group sudo >/dev/null 2>&1; then
         if command -v pw >/dev/null 2>&1; then # FreeBSD
@@ -395,14 +388,14 @@ user_privileged_access() {
 
         if ! sudoers_output=$({ echo "%wheel ALL=(ALL) ALL" >"$sudoers_dir"/wheel && chmod 0440 "$sudoers_dir"/wheel; } 2>&1); then
             command_status=1
-            file_log "ERROR" "Failed to write [ $sudoers_dir/wheel ]: $sudoers_output"
+            log "ERROR" "Failed to write [ $sudoers_dir/wheel ]" "$sudoers_output"
         fi
 
         if command -v visudo >/dev/null 2>&1 &&
             ! sudoers_output=$(visudo -cf "$sudoers_dir"/wheel 2>&1); then
             rm -f "$sudoers_dir"/wheel
             command_status=1
-            file_log "ERROR" "Invalid sudoers file [ $sudoers_dir/wheel ]: $sudoers_output"
+            log "ERROR" "Failed to validate [ $sudoers_dir/wheel ]" "$sudoers_output"
         fi
     elif getent group sudo >/dev/null 2>&1; then # Debian, Ubuntu
         output=$(usermod -aG sudo "$USERNAME" 2>&1)
@@ -412,11 +405,9 @@ user_privileged_access() {
     file_log "INFO" "$output"
 
     if [ "$command_status" -eq 0 ]; then
-        file_log "SUCCESS" "[ $USERNAME ] granted privileged access"
-        console_log "SUCCESS" "[ $USERNAME ] granted privileged access"
+        log "SUCCESS" "Granted sudo access to [ $USERNAME ]"
     else
-        console_log "ERROR" "Failed to grant privileged access to [ $USERNAME ]"
-        file_log "ERROR" "Failed to grant privileged access to [ $USERNAME ]"
+        log "ERROR" "Failed to grant sudo access to [ $USERNAME ]"
         return 1
     fi
 }
@@ -433,24 +424,22 @@ generate_ssh_key_pair() {
     key_type="$1"
     key_file="$2"
 
-    file_log "INFO" "Generating $key_type SSH key for $USERNAME"
+    file_log "INFO" "Generating $key_type SSH key for user [ $USERNAME ]"
     if ! output=$(ssh-keygen -o -a 100 -t "$key_type" -f "$key_file" -N "$SSH_KEY_PASSPHRASE" -C "$USERNAME" -q 2>&1); then
         rm -f "$key_file" "$key_file.pub"
-        file_log "ERROR" "Failed to generate $key_type SSH key for user [ $USERNAME ]"
-        file_log "ERROR" "$output"
+        log "ERROR" "Failed to generate $key_type SSH key for user [ $USERNAME ]" "$output"
         return 1
     fi
-    file_log "INFO" "$key_type SSH key generated for $USERNAME"
-    file_log "INFO" "To change passphrase: ssh-keygen -p -f $key_file"
+    file_log "INFO" "Generated $key_type SSH key for user [ $USERNAME ]"
 
     # Swap in a complete copy, so a failed write can't leave a partial line
     if ! { { [ ! -f "$AUTHORIZED_KEYS" ] || cat "$AUTHORIZED_KEYS"; } && cat "$key_file.pub"; } >"$AUTHORIZED_KEYS.tmp" ||
         ! mv "$AUTHORIZED_KEYS.tmp" "$AUTHORIZED_KEYS"; then
         rm -f "$AUTHORIZED_KEYS.tmp" "$key_file" "$key_file.pub"
-        file_log "ERROR" "Failed to append public key to authorized_keys"
+        log "ERROR" "Failed to add the public key to [ $AUTHORIZED_KEYS ]"
         return 1
     fi
-    file_log "INFO" "Added public key to: $AUTHORIZED_KEYS"
+    file_log "INFO" "Added the public key to [ $AUTHORIZED_KEYS ]"
 }
 
 lock_authorized_keys() {
@@ -466,16 +455,14 @@ lock_authorized_keys() {
     AUTHORIZED_KEYS_UNLOCK=""
     if output=$($lock_command "$AUTHORIZED_KEYS" 2>&1); then
         AUTHORIZED_KEYS_UNLOCK="$unlock_command $AUTHORIZED_KEYS"
-        file_log "INFO" "Locked $AUTHORIZED_KEYS. To unlock: $AUTHORIZED_KEYS_UNLOCK"
+        file_log "INFO" "Locked [ $AUTHORIZED_KEYS ], unlock with [ $AUTHORIZED_KEYS_UNLOCK ]"
     else
-        console_log "WARNING" "Could not lock [ $AUTHORIZED_KEYS ] against changes"
-        file_log "WARNING" "Could not lock [ $AUTHORIZED_KEYS ] against changes: $output"
+        log "WARNING" "Failed to lock [ $AUTHORIZED_KEYS ] against changes" "$output"
     fi
 }
 
 generate_ssh_key() {
-    console_log "INFO" "Generating SSH key for [ $USERNAME ]..."
-    file_log "INFO" "Generating SSH key for [ $USERNAME ]"
+    log "INFO" "Generating SSH keys for [ $USERNAME ]"
 
     SSH_PQ_KEY_FILE=""
 
@@ -485,12 +472,14 @@ generate_ssh_key() {
     home_dir=$(getent passwd "$USERNAME" | cut -d: -f6)
     SSH_DIR="$home_dir/.ssh"
     if [ ! -d "$home_dir" ]; then
-        console_log "ERROR" "Home directory not found for [ $USERNAME ]"
-        file_log "ERROR" "Home directory not found for [ $USERNAME ]"
+        log "ERROR" "Failed to find the home directory of [ $USERNAME ]"
         return 1
     else
-        mkdir -p "$SSH_DIR" && chown "$USERNAME:$user_group" "$SSH_DIR" && chmod 700 "$SSH_DIR" || return 1
-        file_log "INFO" "Created .ssh directory: $SSH_DIR"
+        if ! { mkdir -p "$SSH_DIR" && chown "$USERNAME:$user_group" "$SSH_DIR" && chmod 700 "$SSH_DIR"; }; then
+            log "ERROR" "Failed to set up [ $SSH_DIR ]"
+            return 1
+        fi
+        file_log "INFO" "Created [ $SSH_DIR ]"
     fi
 
     # Generate passphrase
@@ -502,8 +491,6 @@ generate_ssh_key() {
 
     # Generate the SSH key
     if ! generate_ssh_key_pair ed25519 "$SSH_KEY_FILE"; then
-        console_log "ERROR" "Failed to generate SSH key for user [ $USERNAME ]"
-        file_log "ERROR" "Failed to generate SSH key for user [ $USERNAME ]"
         return 1
     fi
 
@@ -512,38 +499,29 @@ generate_ssh_key() {
         SSH_PQ_KEY_FILE="$SSH_DIR/$pq_key_name"
         if ! generate_ssh_key_pair mldsa44-ed25519 "$SSH_PQ_KEY_FILE"; then
             SSH_PQ_KEY_FILE=""
-            console_log "WARNING" "Post-quantum SSH key not generated; continuing with Ed25519 key only"
-            file_log "WARNING" "Post-quantum SSH key not generated for [ $USERNAME ]; continuing with Ed25519 key only"
+            log "WARNING" "Skipped the post-quantum SSH key, continuing with the Ed25519 key only"
         fi
     else
-        console_log "WARNING" "Post-quantum SSH key not supported; continuing with Ed25519 key only"
-        file_log "WARNING" "Post-quantum SSH key not supported for [ $USERNAME ]; continuing with Ed25519 key only"
+        log "INFO" "Skipped the post-quantum SSH key: this OpenSSH does not support it"
     fi
 
     # Set proper permissions on authorized_keys
     if ! output=$(chown "$USERNAME:$user_group" "$AUTHORIZED_KEYS" 2>&1); then
-        console_log "ERROR" "Failed to change owner of [ $AUTHORIZED_KEYS ]"
-        file_log "ERROR" "Failed to change owner of [ $AUTHORIZED_KEYS ]: $output"
+        log "ERROR" "Failed to change owner of [ $AUTHORIZED_KEYS ]" "$output"
         return 1
     fi
     if ! output=$(chmod 400 "$AUTHORIZED_KEYS" 2>&1); then
-        console_log "ERROR" "Failed to set permissions of [ $AUTHORIZED_KEYS ]"
-        file_log "ERROR" "Failed to set permissions of [ $AUTHORIZED_KEYS ]: $output"
+        log "ERROR" "Failed to set permissions of [ $AUTHORIZED_KEYS ]" "$output"
         return 1
     fi
     lock_authorized_keys
 
-    # Log the key details
-    file_log "INFO" "SSH key generated for [ $USERNAME ]"
-    console_log "SUCCESS" "SSH key generated for [ $USERNAME ]"
-    file_log "SUCCESS" "Key path: [ $SSH_KEY_FILE ]"
-
-    console_log "INFO" "Key path: [ $SSH_KEY_FILE ]"
+    log "SUCCESS" "Generated SSH keys for [ $USERNAME ]"
+    log "INFO" "Key path: [ $SSH_KEY_FILE ]"
     if [ -n "$SSH_PQ_KEY_FILE" ]; then
-        file_log "SUCCESS" "Post-quantum key path: [ $SSH_PQ_KEY_FILE ]"
-        console_log "INFO" "Post-quantum key path: [ $SSH_PQ_KEY_FILE ]"
+        log "INFO" "Post-quantum key path: [ $SSH_PQ_KEY_FILE ]"
     fi
-    console_log "INFO" "Authorized keys path: [ $AUTHORIZED_KEYS ]"
+    log "INFO" "Authorized keys path: [ $AUTHORIZED_KEYS ]"
 
     print_ssh_keys
     PRIVATE_KEYS_PRINTED=true
@@ -585,8 +563,7 @@ verify_ssh_hardening() {
     file_log "INFO" "$output"
 
     if [ $command_status -ne 0 ]; then
-        console_log "ERROR" "Failed to check effective SSH configuration"
-        file_log "ERROR" "Failed to check effective SSH configuration"
+        log "ERROR" "Failed to check effective SSH configuration"
         return 1
     fi
 
@@ -598,8 +575,7 @@ verify_ssh_hardening() {
                 exit
             }')
         if [ "$actual" != "$expected" ]; then
-            console_log "ERROR" "SSH setting [ $keyword ] is [ $actual ], expected [ $expected ]"
-            file_log "ERROR" "SSH setting [ $keyword ] is [ $actual ], expected [ $expected ]"
+            log "ERROR" "Failed to apply SSH setting [ $keyword ]: it is [ $actual ], expected [ $expected ]"
             return 1
         fi
     done <<EOF
@@ -613,8 +589,7 @@ EOF
 }
 
 harden_ssh_config() {
-    console_log "INFO" "Configuring SSH hardening settings..."
-    file_log "INFO" "Starting SSH configuration hardening..."
+    log "INFO" "Hardening SSH"
 
     sshd_config_dir=$(dirname "$SSHD_CONFIG_FILE")
     SSH_CONFIG_BACKUP_FILE=""
@@ -628,11 +603,10 @@ harden_ssh_config() {
         # Create backup with timestamps
         SSH_CONFIG_BACKUP_FILE="${SSHD_CONFIG_FILE}.bak.${TIMESTAMP}"
         if ! output=$(cp -p "$SSHD_CONFIG_FILE" "$SSH_CONFIG_BACKUP_FILE" 2>&1); then
-            console_log "ERROR" "Failed to back up [ $SSHD_CONFIG_FILE ]"
-            file_log "ERROR" "Failed to back up [ $SSHD_CONFIG_FILE ]: $output"
+            log "ERROR" "Failed to back up [ $SSHD_CONFIG_FILE ]" "$output"
             return 1
         fi
-        file_log "INFO" "Created backup of sshd_config at: $SSH_CONFIG_BACKUP_FILE"
+        file_log "INFO" "Backed up [ $SSHD_CONFIG_FILE ] to [ $SSH_CONFIG_BACKUP_FILE ]"
     fi
 
     cat >"$SSHD_CONFIG_FILE" <<EOF
@@ -647,15 +621,14 @@ EOF
     if [ -f "$SSHD_MAIN_CONFIG" ] && ! sshd_config_includes_hardening_first; then
         SSHD_CONFIG_BACKUP_FILE="${SSHD_MAIN_CONFIG}.bak.${TIMESTAMP}"
         if ! output=$(cp -p "$SSHD_MAIN_CONFIG" "$SSHD_CONFIG_BACKUP_FILE" 2>&1); then
-            console_log "ERROR" "Failed to back up [ $SSHD_MAIN_CONFIG ]"
-            file_log "ERROR" "Failed to back up [ $SSHD_MAIN_CONFIG ]: $output"
+            log "ERROR" "Failed to back up [ $SSHD_MAIN_CONFIG ]" "$output"
             # Never restore from a partial backup
             rm -f "$SSHD_CONFIG_BACKUP_FILE"
             SSHD_CONFIG_BACKUP_FILE=""
             revert_ssh_config_changes
             return 1
         fi
-        file_log "INFO" "Created backup of sshd_config at: $SSHD_CONFIG_BACKUP_FILE"
+        file_log "INFO" "Backed up [ $SSHD_MAIN_CONFIG ] to [ $SSHD_CONFIG_BACKUP_FILE ]"
 
         sshd_config_tmp="${SSHD_MAIN_CONFIG}.tmp.${TIMESTAMP}"
         if {
@@ -664,12 +637,10 @@ EOF
         } >"$sshd_config_tmp" &&
             cat "$sshd_config_tmp" >"$SSHD_MAIN_CONFIG"; then
             rm -f "$sshd_config_tmp"
-            console_log "INFO" "Added Include for [ $SSHD_CONFIG_FILE ] to the top of $SSHD_MAIN_CONFIG"
-            file_log "INFO" "Added Include for [ $SSHD_CONFIG_FILE ] to the top of $SSHD_MAIN_CONFIG"
+            log "INFO" "Added Include for [ $SSHD_CONFIG_FILE ] to the top of [ $SSHD_MAIN_CONFIG ]"
         else
             rm -f "$sshd_config_tmp"
-            console_log "ERROR" "Failed to add Include to [ $SSHD_MAIN_CONFIG ]"
-            file_log "ERROR" "Failed to add Include to [ $SSHD_MAIN_CONFIG ]"
+            log "ERROR" "Failed to add Include to [ $SSHD_MAIN_CONFIG ]"
             revert_ssh_config_changes
             return 1
         fi
@@ -682,11 +653,9 @@ EOF
 
     # Restart SSH service
     if manage_service sshd restart || manage_service ssh restart; then
-        console_log "SUCCESS" "SSH configuration hardening completed"
-        file_log "SUCCESS" "SSH configuration hardening completed"
+        log "SUCCESS" "Hardened SSH"
     else
-        console_log "ERROR" "Failed to restart SSH service"
-        file_log "ERROR" "Failed to restart SSH service"
+        log "ERROR" "Failed to restart sshd"
         revert_ssh_config_changes
         return 1
     fi
@@ -694,49 +663,34 @@ EOF
 
 revert_ssh_config_changes() {
     # Revert backup and try restarting again
-    console_log "INFO" "Reverting to SSH configuration..."
-    file_log "INFO" "Reverting to SSH configuration..."
+    log "INFO" "Reverting SSH configuration"
 
     revert_status=0
 
     if [ -n "${SSH_CONFIG_BACKUP_FILE:-}" ]; then
-        console_log "INFO" "Reverting SSH config using [ $SSH_CONFIG_BACKUP_FILE ]..."
-        file_log "INFO" "Reverting SSH config using [ $SSH_CONFIG_BACKUP_FILE ]..."
-
         if [ -f "$SSH_CONFIG_BACKUP_FILE" ] && cp -p "$SSH_CONFIG_BACKUP_FILE" "$SSHD_CONFIG_FILE" >/dev/null 2>&1; then
             rm -f "$SSH_CONFIG_BACKUP_FILE"
-            console_log "INFO" "Restored SSH config to original version"
-            file_log "INFO" "Restored SSH config to original version"
+            log "INFO" "Restored [ $SSHD_CONFIG_FILE ]"
         else
-            console_log "ERROR" "Failed to restore SSH config"
-            file_log "ERROR" "Failed to restore SSH config"
+            log "ERROR" "Failed to restore [ $SSHD_CONFIG_FILE ]"
             revert_status=1
         fi
     else
         # If no backup exists -> we created new SSH config file; delete it to revert
-        console_log "INFO" "Removing SSH config..."
-        file_log "INFO" "Removing SSH config..."
         if rm -f "$SSHD_CONFIG_FILE"; then
-            console_log "INFO" "Removed SSH config file"
-            file_log "INFO" "Removed SSH config file"
+            log "INFO" "Removed [ $SSHD_CONFIG_FILE ]"
         else
-            console_log "ERROR" "Failed to remove SSH config file"
-            file_log "ERROR" "Failed to remove SSH config file"
+            log "ERROR" "Failed to remove [ $SSHD_CONFIG_FILE ]"
             revert_status=1
         fi
     fi
 
     if [ -n "${SSHD_CONFIG_BACKUP_FILE:-}" ]; then
-        console_log "INFO" "Reverting sshd_config using [ $SSHD_CONFIG_BACKUP_FILE ]..."
-        file_log "INFO" "Reverting sshd_config using [ $SSHD_CONFIG_BACKUP_FILE ]..."
-
         if [ -f "$SSHD_CONFIG_BACKUP_FILE" ] && cp -p "$SSHD_CONFIG_BACKUP_FILE" "$SSHD_MAIN_CONFIG" >/dev/null 2>&1; then
             rm -f "$SSHD_CONFIG_BACKUP_FILE"
-            console_log "INFO" "Restored sshd_config to original version"
-            file_log "INFO" "Restored sshd_config to original version"
+            log "INFO" "Restored [ $SSHD_MAIN_CONFIG ]"
         else
-            console_log "ERROR" "Failed to restore sshd_config"
-            file_log "ERROR" "Failed to restore sshd_config"
+            log "ERROR" "Failed to restore [ $SSHD_MAIN_CONFIG ]"
             revert_status=1
         fi
     fi
@@ -744,15 +698,12 @@ revert_ssh_config_changes() {
     # Try restarting SSH with original config
     if manage_service sshd restart >/dev/null 2>&1 || manage_service ssh restart >/dev/null 2>&1; then
         if [ "$revert_status" -eq 0 ]; then
-            console_log "INFO" "SSH service restarted with original configuration"
-            file_log "INFO" "SSH service restarted with original configuration"
+            log "INFO" "Restarted sshd with the original configuration"
         else
-            console_log "WARNING" "SSH service restarted, but the original configuration was not fully restored"
-            file_log "WARNING" "SSH service restarted, but the original configuration was not fully restored"
+            log "WARNING" "Restarted sshd, but the original configuration was not fully restored"
         fi
     else
-        console_log "ERROR" "Failed to restart SSH service even with original configuration"
-        file_log "ERROR" "Failed to restart SSH service even with original configuration"
+        log "ERROR" "Failed to restart sshd even with the original configuration"
         revert_status=1
     fi
 
@@ -777,8 +728,7 @@ apt_get_update() {
             return $command_status
         fi
         if [ "$warned" = false ]; then
-            console_log "WARNING" "Waiting for another apt process to release the apt lock..."
-            file_log "WARNING" "Waiting for another apt process to release the apt lock"
+            log "WARNING" "Waiting for another apt process to release the apt lock"
             warned=true
         fi
         sleep 10
@@ -799,8 +749,7 @@ zypper_status_ok() {
 }
 
 install_packages() {
-    console_log "INFO" "Installing required applications (~5 minutes)..."
-    file_log "INFO" "Installing required applications..."
+    log "INFO" "Installing packages (~5 minutes)"
 
     linux_only_packages="firewalld fail2ban"
     freebsd_only_packages=""
@@ -812,9 +761,8 @@ install_packages() {
     if [ -f /etc/debian_version ] || [ -f /etc/ubuntu_version ]; then # Debian/Ubuntu
         # Don't let timezone setting stop installation: make UTC server's timezone
         ln -fs /usr/share/zoneinfo/UTC /etc/localtime >/dev/null 2>&1
-        console_log "WARNING" "Timezone set to UTC to avoid installation interruption"
-        file_log "WARNING" "Timezone set to UTC to avoid installation interruption. Change this after the script completes."
-        file_log "INFO" "Installing $common_packages $linux_only_packages using apt..."
+        log "WARNING" "Set the server timezone to UTC, so no package asks for it"
+        file_log "INFO" "Installing $common_packages $linux_only_packages using apt"
         apt_get_update
         command_status=$?
         if [ $command_status -eq 0 ]; then
@@ -831,17 +779,17 @@ $(DEBIAN_FRONTEND=noninteractive apt-get upgrade -y -o Dpkg::Options::=--force-c
         else
             epel_package="epel-release"
         fi
-        file_log "INFO" "Installing $epel_package $common_packages $linux_only_packages using dnf..."
+        file_log "INFO" "Installing $epel_package $common_packages $linux_only_packages using dnf"
         # shellcheck disable=SC2086
         output=$(dnf makecache 2>&1 && dnf upgrade -y 2>&1 && dnf install -y "$epel_package" 2>&1 && dnf install -y $common_packages $linux_only_packages 2>&1)
         command_status=$?
     elif [ -f /etc/fedora-release ]; then # Fedora
-        file_log "INFO" "Installing $common_packages $linux_only_packages using dnf..."
+        file_log "INFO" "Installing $common_packages $linux_only_packages using dnf"
         # shellcheck disable=SC2086
         output=$(dnf makecache 2>&1 && dnf upgrade -y 2>&1 && dnf install -y $common_packages $linux_only_packages 2>&1)
         command_status=$?
     elif [ -f /etc/SuSE-release ] || [ -f /etc/SUSE-brand ] || command -v zypper >/dev/null 2>&1; then # SUSE
-        file_log "INFO" "Installing $common_packages $linux_only_packages using zypper..."
+        file_log "INFO" "Installing $common_packages $linux_only_packages using zypper"
         output=$(zypper --non-interactive refresh 2>&1)
         command_status=$?
         if [ $command_status -eq 0 ]; then
@@ -858,7 +806,7 @@ $(zypper --non-interactive install -y $common_packages $linux_only_packages 2>&1
             command_status=$?
         fi
     elif [ -f /etc/arch-release ] || command -v pacman >/dev/null 2>&1; then # Arch Linux
-        file_log "INFO" "Installing $common_packages $linux_only_packages using pacman..."
+        file_log "INFO" "Installing $common_packages $linux_only_packages using pacman"
         # shellcheck disable=SC2086
         output=$(pacman -Sy 2>&1 && pacman -S --noconfirm $common_packages $linux_only_packages 2>&1)
         command_status=$?
@@ -871,30 +819,26 @@ $(zypper --non-interactive install -y $common_packages $linux_only_packages 2>&1
             sed -n 's/^py3\([0-9][0-9]*\)-fail2ban$/\1 &/p' | sort -n | tail -n 1 | cut -d' ' -f2)
         if [ $command_status -eq 0 ] && [ -n "$freebsd_fail2ban_package" ]; then
             freebsd_only_packages="$freebsd_fail2ban_package"
-            file_log "INFO" "Installing $common_packages $freebsd_only_packages using pkg..."
+            file_log "INFO" "Installing $common_packages $freebsd_only_packages using pkg"
             # shellcheck disable=SC2086
             output="$output
 $(ASSUME_ALWAYS_YES=yes pkg install -y $common_packages $freebsd_only_packages 2>&1)"
             command_status=$?
         elif [ $command_status -eq 0 ]; then
-            file_log "ERROR" "No package in the repository catalogue matches py3*-fail2ban"
-            output="$output
-No package in the repository catalogue matches py3*-fail2ban"
+            log "ERROR" "Failed to find a package that matches [ py3*-fail2ban ]"
             command_status=1
         fi
     else
-        file_log "ERROR" "Unsupported operating system"
+        log "ERROR" "Failed to detect a supported operating system"
         command_status=1
     fi
 
     file_log "INFO" "Applications installation output: $output"
 
     if [ $command_status -eq 0 ]; then
-        file_log "SUCCESS" "Installed required applications"
-        console_log "SUCCESS" "Installed required applications"
+        log "SUCCESS" "Installed packages"
     else
-        console_log "ERROR" "Failed to install applications"
-        file_log "ERROR" "Failed to install applications"
+        log "ERROR" "Failed to install packages"
         return 1
     fi
 }
@@ -902,21 +846,18 @@ No package in the repository catalogue matches py3*-fail2ban"
 configure_firewall_linux() {
     # Debian/Ubuntu -> Disable ufw if active
     if command -v ufw >/dev/null 2>&1 && ufw status 2>&1 | grep -q "Status: active"; then
-        file_log "INFO" "ufw installed & active. Disabling it..."
         output=$(ufw disable 2>&1)
-        console_log "WARNING" "Pre-installed firewall application ufw disabled"
-        file_log "WARNING" "Pre-installed firewall application ufw disabled: $output"
+        log "WARNING" "Disabled ufw, because firewalld replaces it" "$output"
         output=$(systemctl disable --now ufw 2>&1)
         file_log "INFO" "$output"
     fi
 
     # Enable Firewalld
     if ! output=$(systemctl enable --now firewalld 2>&1); then
-        console_log "ERROR" "Failed to enable and start firewalld"
-        file_log "ERROR" "Failed to enable and start firewalld: $output"
+        log "ERROR" "Failed to start firewalld" "$output"
         return 1
     fi
-    file_log "INFO" "Enable firewalld: $output"
+    file_log "INFO" "Enabled firewalld: $output"
 
     output=$(firewall-cmd --permanent --add-service=ssh 2>&1)
     file_log "INFO" "Allow SSH: $output"
@@ -945,8 +886,7 @@ configure_firewall_linux() {
     done
 
     if [ -n "$removed_services" ]; then
-        console_log "WARNING" "Removed pre-configured firewall services:$removed_services"
-        file_log "WARNING" "Removed pre-configured firewall services:$removed_services"
+        log "WARNING" "Removed pre-configured firewall services [$removed_services ]"
     fi
 
     ports=$(firewall-cmd --permanent --list-ports 2>&1)
@@ -962,15 +902,14 @@ configure_firewall_linux() {
 
     # Verify Firewall is active
     output=$(firewall-cmd --list-services 2>&1)
-    file_log "INFO" "Active firewalls: $output"
+    file_log "INFO" "Active services: $output"
 
     active_services=" $(printf '%s' "$output" | tr '\n' ' ') "
     for service in ssh http https; do
         case "$active_services" in
         *" $service "*) ;;
         *)
-            console_log "ERROR" "Firewall service [ $service ] is not enabled"
-            file_log "ERROR" "Firewall service [ $service ] is not enabled"
+            log "ERROR" "Failed to open firewall service [ $service ]"
             return 1
             ;;
         esac
@@ -980,8 +919,7 @@ configure_firewall_linux() {
         case "$service" in
         ssh | http | https | dhcpv6-client) ;;
         *)
-            console_log "ERROR" "Unexpected firewall service enabled: [ $service ]"
-            file_log "ERROR" "Unexpected firewall service enabled: [ $service ]"
+            log "ERROR" "Failed to close firewall service [ $service ]"
             return 1
             ;;
         esac
@@ -997,7 +935,7 @@ configure_firewall_freebsd() {
     if [ -f "$PF_CONF_FILE" ]; then
         pf_conf_backup_file="${PF_CONF_FILE}.bak.${TIMESTAMP}"
         output=$(mv "$PF_CONF_FILE" "$pf_conf_backup_file" 2>&1)
-        file_log "INFO" "Backed up existing configuration to $pf_conf_backup_file"
+        file_log "INFO" "Backed up [ $PF_CONF_FILE ] to [ $pf_conf_backup_file ]"
         file_log "INFO" "$output"
     fi
 
@@ -1039,21 +977,19 @@ EOF
     # On config success, enable PF & pflog on boot
     if [ $command_status -eq 0 ]; then
         output=$(pfctl -e 2>/dev/null || true)
-        file_log "INFO" "PF Enabled: $output"
+        file_log "INFO" "Enabled pf: $output"
 
         # Enable the PF firewall service on boot
         output=$(sysrc pf_enable="YES" 2>&1 && sysrc pf_rules="$PF_CONF_FILE" 2>&1)
         command_status=$?
         file_log "INFO" "$output"
         if [ $command_status -ne 0 ]; then
-            console_log "ERROR" "Failed to enable PF at boot"
-            file_log "ERROR" "Failed to enable PF at boot: $output"
+            log "ERROR" "Failed to enable pf at boot" "$output"
             return 1
         fi
 
         if ! pfctl -s info 2>&1 | grep -q "Enabled"; then
-            console_log "ERROR" "PF is not running"
-            file_log "ERROR" "PF is not running after loading [ $PF_CONF_FILE ]"
+            log "ERROR" "Failed to start pf after loading [ $PF_CONF_FILE ]"
             return 1
         fi
 
@@ -1062,36 +998,29 @@ EOF
         pflog_status=$?
         file_log "INFO" "$output"
         if [ $pflog_status -ne 0 ]; then
-            console_log "WARNING" "PF packet logging (pflog) is not enabled"
-            file_log "WARNING" "PF packet logging (pflog) is not enabled: $output"
+            log "WARNING" "Failed to enable packet logging with pflog" "$output"
         fi
 
-        file_log "SUCCESS" "PF firewall configured"
+        file_log "SUCCESS" "Configured pf"
 
         return 0
     else # Error in PF configuration
-        console_log "ERROR" "PF firewall configuration failed"
-        file_log "ERROR" "PF firewall configuration failed"
+        log "ERROR" "Failed to load [ $PF_CONF_FILE ]"
 
-        console_log "INFO" "Reverting PF configuration..."
-        file_log "INFO" "Reverting PF configuration..."
+        log "INFO" "Reverting pf configuration"
 
         if [ -n "$pf_conf_backup_file" ]; then
             if cp "$pf_conf_backup_file" "$PF_CONF_FILE" >/dev/null 2>&1; then
-                console_log "INFO" "Restored [ $PF_CONF_FILE ]"
-                file_log "INFO" "Restored [ $PF_CONF_FILE ]"
+                log "INFO" "Restored [ $PF_CONF_FILE ]"
             else
-                console_log "ERROR" "Failed to restore $PF_CONF_FILE"
-                file_log "ERROR" "Failed to restore $PF_CONF_FILE"
+                log "ERROR" "Failed to restore [ $PF_CONF_FILE ]"
             fi
 
             # Load original PF config
             if pfctl -vvnf "$PF_CONF_FILE" >/dev/null 2>&1 && pfctl -f "$PF_CONF_FILE" >/dev/null 2>&1; then
-                console_log "INFO" "Restarted PF with original configuration"
-                file_log "INFO" "Restarted PF with original configuration"
+                log "INFO" "Restarted pf with the original configuration"
             else
-                console_log "ERROR" "Failed to restart PF even with original configuration"
-                file_log "ERROR" "Failed to restart PF even with original configuration"
+                log "ERROR" "Failed to restart pf even with the original configuration"
             fi
         else
             # There was no pf.conf before: turn PF off and remove the new file
@@ -1102,8 +1031,7 @@ EOF
             file_log "INFO" "$output"
 
             rm -f "$PF_CONF_FILE"
-            console_log "INFO" "Removed [ $PF_CONF_FILE ]. PF was not in use before"
-            file_log "INFO" "Removed [ $PF_CONF_FILE ]. PF was not in use before"
+            log "INFO" "Removed [ $PF_CONF_FILE ], pf was not in use before"
         fi
 
         return $command_status
@@ -1116,8 +1044,7 @@ EOF
 }
 
 configure_firewall() {
-    console_log "INFO" "Configuring firewall..."
-    file_log "INFO" "Configuring firewall..."
+    log "INFO" "Configuring firewall"
 
     if command -v firewall-cmd >/dev/null 2>&1; then # Linux
         configure_firewall_linux
@@ -1126,51 +1053,40 @@ configure_firewall() {
         configure_firewall_freebsd
         command_status=$?
     else
-        console_log "ERROR" "Could not find required application for firewall configuration"
-        file_log "ERROR" "Could not find required application for firewall configuration"
+        log "ERROR" "Failed to find firewalld or pf"
         return 1
     fi
 
     if [ $command_status -eq 0 ]; then
-        console_log "SUCCESS" "Firewall configured"
-        file_log "SUCCESS" "Firewall configured"
+        log "SUCCESS" "Configured firewall"
     else
-        console_log "ERROR" "Failed to configure firewall"
-        file_log "ERROR" "Failed to configure firewall"
+        log "ERROR" "Failed to configure firewall"
         return 1
     fi
 }
 
 revert_fail2ban_jail_file() {
-    if [ -f "$JAIL_LOCAL_BACKUP" ]; then
-        console_log "INFO" "Reverting jail.local using [ $JAIL_LOCAL_BACKUP ]..."
-        file_log "INFO" "Reverting jail.local using [ $JAIL_LOCAL_BACKUP ]..."
+    log "INFO" "Reverting fail2ban configuration"
 
+    if [ -f "$JAIL_LOCAL_BACKUP" ]; then
         if cp "$JAIL_LOCAL_BACKUP" "$JAIL_LOCAL" >/dev/null 2>&1; then
-            console_log "INFO" "Restored jail.local to original version"
-            file_log "INFO" "Restored jail.local to original version"
+            log "INFO" "Restored [ $JAIL_LOCAL ]"
         else
-            console_log "ERROR" "Failed to restore jail.local"
-            file_log "ERROR" "Failed to restore jail.local"
+            log "ERROR" "Failed to restore [ $JAIL_LOCAL ]"
             return 1
         fi
     else
         # If no backup exists -> we created new jail.local file; delete it to revert
-        console_log "INFO" "Removing jail.local..."
-        file_log "INFO" "Removing jail.local..."
         rm -f "$JAIL_LOCAL"
-        console_log "INFO" "Removed jail.local file"
-        file_log "INFO" "Removed jail.local file"
+        log "INFO" "Removed [ $JAIL_LOCAL ]"
     fi
 
     # Try restarting fail2ban with original configuration
     if manage_service fail2ban restart; then
-        console_log "INFO" "Restarted fail2ban with original configuration"
-        file_log "INFO" "Restarted fail2ban with original configuration"
+        log "INFO" "Restarted fail2ban with the original configuration"
     else
         manage_service fail2ban disable
-        console_log "ERROR" "Failed to restart fail2ban service even with original configuration"
-        file_log "ERROR" "Failed to restart fail2ban service even with original configuration"
+        log "ERROR" "Failed to restart fail2ban even with the original configuration"
         return 1
     fi
 }
@@ -1197,8 +1113,7 @@ get_ip() {
         done
     done
 
-    console_log "WARNING" "Could not get the server's public IP address; ignoreip will hold only localhost"
-    file_log "WARNING" "Could not get the server's public IP address; ignoreip will hold only localhost"
+    log "WARNING" "Failed to get the public IP address, so fail2ban does not exempt it from bans"
 }
 
 fail2ban_jail_settings() {
@@ -1209,24 +1124,23 @@ fail2ban_jail_settings() {
     if [ -f "$JAIL_LOCAL" ]; then
         JAIL_LOCAL_BACKUP="${JAIL_LOCAL}.bak.${TIMESTAMP}"
         if ! output=$(cp "$JAIL_LOCAL" "$JAIL_LOCAL_BACKUP" 2>&1); then
-            console_log "ERROR" "Failed to back up [ $JAIL_LOCAL ]"
-            file_log "ERROR" "Failed to back up [ $JAIL_LOCAL ]: $output"
+            log "ERROR" "Failed to back up [ $JAIL_LOCAL ]" "$output"
             JAIL_LOCAL_BACKUP=""
             return 1
         fi
-        file_log "INFO" "Created backup of existing jail.local at $JAIL_LOCAL_BACKUP"
+        file_log "INFO" "Backed up [ $JAIL_LOCAL ] to [ $JAIL_LOCAL_BACKUP ]"
     fi
 
     # Get server's public IP
-    file_log "INFO" "Getting server's public IP..."
+    file_log "INFO" "Getting the public IP address"
     get_ip
-    file_log "INFO" "Server public IP: $PUBLIC_IP"
+    file_log "INFO" "Public IP address [ $PUBLIC_IP ]"
 
     # Dummy logfile so the configuration doesn't fail when nginx/haproxy are not installed
     jail_local_dir=$(dirname "$JAIL_LOCAL")
     touch "$jail_local_dir"/emptylog && chmod 644 "$jail_local_dir"/emptylog
 
-    file_log "INFO" "Adding jails to $JAIL_LOCAL..."
+    file_log "INFO" "Adding jails to [ $JAIL_LOCAL ]"
 
     cat <<EOF >"$JAIL_LOCAL"
 [DEFAULT]
@@ -1325,7 +1239,7 @@ EOF
         rm "$JAIL_LOCAL".bak >/dev/null 2>&1
     fi
 
-    file_log "INFO" "Jails added to $JAIL_LOCAL"
+    file_log "INFO" "Added jails to [ $JAIL_LOCAL ]"
 
     # fail2ban resolves log paths when it starts, so the recidive jail watches the
     # real file only if it exists by then
@@ -1336,10 +1250,9 @@ EOF
                 output=$(restorecon /var/log/fail2ban.log 2>&1)
                 file_log "INFO" "restorecon /var/log/fail2ban.log: $output"
             fi
-            file_log "INFO" "Created /var/log/fail2ban.log"
+            file_log "INFO" "Created [ /var/log/fail2ban.log ]"
         else
-            console_log "WARNING" "Could not create [/var/log/fail2ban.log]"
-            file_log "WARNING" "Could not create [/var/log/fail2ban.log]"
+            log "WARNING" "Failed to create [ /var/log/fail2ban.log ]"
         fi
     fi
 
@@ -1349,8 +1262,7 @@ EOF
     file_log "INFO" "$output"
 
     if [ $command_status -ne 0 ]; then
-        console_log "ERROR" "Failed to restart fail2ban service"
-        file_log "ERROR" "Failed to restart fail2ban service"
+        log "ERROR" "Failed to start fail2ban"
 
         revert_fail2ban_jail_file
 
@@ -1365,11 +1277,10 @@ fail2ban_freebsd_pf_conf() {
     if [ -f "$PF_CONF_FILE" ]; then
         pf_f2b_backup_file="${PF_CONF_FILE}.f2b.bak.${TIMESTAMP}"
         if ! output=$(cp "$PF_CONF_FILE" "$pf_f2b_backup_file" 2>&1); then
-            console_log "ERROR" "Failed to back up [ $PF_CONF_FILE ]"
-            file_log "ERROR" "Failed to back up [ $PF_CONF_FILE ]: $output"
+            log "ERROR" "Failed to back up [ $PF_CONF_FILE ]" "$output"
             return 1
         fi
-        file_log "INFO" "Backed up existing configuration to $pf_f2b_backup_file"
+        file_log "INFO" "Backed up [ $PF_CONF_FILE ] to [ $pf_f2b_backup_file ]"
     fi
 
     # Add fail2ban anchor to PF configuration
@@ -1387,25 +1298,20 @@ EOF
     file_log "INFO" "$output"
 
     if [ $command_status -ne 0 ]; then
-        console_log "ERROR" "Failed to restart pf post fail2ban. Reverting pf.config..."
-        file_log "ERROR" "Failed to restart pf post fail2ban. Reverting pf.config..."
+        log "ERROR" "Failed to load [ $PF_CONF_FILE ] with the fail2ban anchor"
 
         if [ -n "$pf_f2b_backup_file" ] && cp "$pf_f2b_backup_file" "$PF_CONF_FILE" >/dev/null 2>&1; then
-            console_log "INFO" "Restored pf.conf to the firewall rules written by this script"
-            file_log "INFO" "Restored pf.conf to the firewall rules written by this script"
+            log "INFO" "Restored [ $PF_CONF_FILE ] without the fail2ban anchor"
         else
-            console_log "ERROR" "Failed to restore pf.conf"
-            file_log "ERROR" "Failed to restore pf.conf"
+            log "ERROR" "Failed to restore [ $PF_CONF_FILE ]"
             return 1
         fi
 
         # Try restarting pf with original configuration
         if pfctl -f "$PF_CONF_FILE" >/dev/null 2>&1; then
-            console_log "INFO" "Restarted pf with original configuration"
-            file_log "INFO" "Restarted pf with original configuration"
+            log "INFO" "Restarted pf with the original configuration"
         else
-            console_log "ERROR" "Failed to restart pf even with original configuration"
-            file_log "ERROR" "Failed to restart pf even with original configuration"
+            log "ERROR" "Failed to restart pf even with the original configuration"
         fi
 
         return 1
@@ -1413,8 +1319,7 @@ EOF
 }
 
 configure_fail2ban() {
-    console_log "INFO" "Configuring Fail2ban..."
-    file_log "INFO" "Configuring Fail2ban..."
+    log "INFO" "Configuring fail2ban"
 
     if command -v firewall-cmd >/dev/null 2>&1; then # Linux
         fail2ban_jail_settings "/etc/fail2ban/jail.local"
@@ -1430,11 +1335,9 @@ configure_fail2ban() {
     fi
 
     if [ "$command_status" -eq 0 ]; then
-        console_log "SUCCESS" "Configured Fail2ban"
-        file_log "SUCCESS" "Configured Fail2ban"
+        log "SUCCESS" "Configured fail2ban"
     else
-        console_log "ERROR" "Fail2ban configuration unsuccessful"
-        file_log "ERROR" "Fail2ban configuration unsuccessful"
+        log "ERROR" "Failed to configure fail2ban"
         return 1
     fi
 }
@@ -1455,14 +1358,11 @@ delete_private_keys_on_early_stop() {
 
     delete_private_keys
     if [ -f "$SSH_KEY_FILE" ] || [ -f "$SSH_PQ_KEY_FILE" ]; then
-        console_log "ERROR" "Failed to remove the private SSH keys from [ $SSH_DIR ]"
-        file_log "ERROR" "Failed to remove the private SSH keys from [ $SSH_DIR ]"
+        log "ERROR" "Failed to remove the private SSH keys from [ $SSH_DIR ]"
     elif [ "$PRIVATE_KEYS_PRINTED" = true ]; then
-        console_log "WARNING" "Private SSH keys were removed from the server. The copy printed above is the only one."
-        file_log "WARNING" "Private SSH keys were removed from the server on early stop"
+        log "WARNING" "Removed the private SSH keys from the server, the copy printed above is the only one"
     else
-        console_log "WARNING" "Private SSH keys were removed from the server before they were printed"
-        file_log "WARNING" "Private SSH keys were removed from the server before they were printed"
+        log "WARNING" "Removed the private SSH keys from the server before they were printed"
     fi
 }
 
@@ -1538,8 +1438,7 @@ main() {
 
     # Log script start
     START_TIME=$(date +%s)
-    console_log "INFO" "Starting $SCRIPT_NAME v$SCRIPT_VERSION..."
-    file_log "INFO" "Starting $SCRIPT_NAME v$SCRIPT_VERSION..."
+    log "INFO" "Starting $SCRIPT_NAME v$SCRIPT_VERSION"
 
     # Step 1: Reset root password if requested
     if [ "$RESET_ROOT" = true ]; then
@@ -1559,14 +1458,12 @@ main() {
 
     # Step 3: Generate SSH key for user
     if ! generate_ssh_key "$USERNAME"; then
-        console_log "ERROR" "Failed to generate SSH key for [ $USERNAME ]"
         print_log_file_details
         return 1 # Abort on error
     fi
 
     # Step 4: Configure SSH
     if ! harden_ssh_config; then
-        console_log "ERROR" "Failed to update ssh configuration to harden it"
         print_log_file_details
         return 1 # Abort on error
     fi
@@ -1589,13 +1486,8 @@ main() {
         return 1 # Abort on error
     fi
 
-    console_log "SUCCESS" "All Done"
-    file_log "SUCCESS" "All Done"
-
-    # Calculate and show execution time
     formatted_duration=$(formatted_execution_duration)
-    console_log "INFO" "Total execution time: [ $formatted_duration ]"
-    file_log "INFO" "Total execution time: [ $formatted_duration ]"
+    log "SUCCESS" "Finished in $formatted_duration"
 
     print_log_file_details
     print_credentials_and_clean_up
