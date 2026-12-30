@@ -105,7 +105,7 @@ create_log_file() {
         mkdir -p "/var/log"
     fi
 
-    touch "/var/log/$LOG_FILE_NAME"
+    touch "$LOG_FILE_NAME"
 }
 
 file_log() {
