@@ -701,7 +701,7 @@ install_packages() {
     file_log "INFO" "Installing required applications..."
 
     LINUX_ONLY_PACKAGES="firewalld fail2ban"
-    FREEBSD_ONLY_PACKAGES="py311-fail2ban"
+    FREEBSD_ONLY_PACKAGES=""
     COMMON_PACKAGES="curl sudo"
 
     # Detect the package manager and OS
@@ -735,10 +735,25 @@ install_packages() {
         output=$(pacman -Sy 2>&1 && pacman -S --noconfirm $COMMON_PACKAGES $LINUX_ONLY_PACKAGES 2>&1)
         command_status=$?
     elif [ -f /etc/freebsd-update.conf ]; then # FreeBSD
-        file_log "INFO" "Installing $COMMON_PACKAGES using pkg..."
-        # shellcheck disable=SC2086
-        output=$(pkg update 2>&1 && pkg install -y $COMMON_PACKAGES $FREEBSD_ONLY_PACKAGES 2>&1)
+        # First run bootstraps pkg, which asks a question unless ASSUME_ALWAYS_YES is set
+        output=$(ASSUME_ALWAYS_YES=yes pkg update 2>&1)
         command_status=$?
+        # fail2ban is packaged per Python version; take the newest from the catalogue
+        freebsd_fail2ban_package=$(ASSUME_ALWAYS_YES=yes pkg rquery -g '%n' 'py3*-fail2ban' 2>/dev/null |
+            sed -n 's/^py3\([0-9][0-9]*\)-fail2ban$/\1 &/p' | sort -n | tail -n 1 | cut -d' ' -f2)
+        if [ $command_status -eq 0 ] && [ -n "$freebsd_fail2ban_package" ]; then
+            FREEBSD_ONLY_PACKAGES="$freebsd_fail2ban_package"
+            file_log "INFO" "Installing $COMMON_PACKAGES $FREEBSD_ONLY_PACKAGES using pkg..."
+            # shellcheck disable=SC2086
+            output="$output
+$(ASSUME_ALWAYS_YES=yes pkg install -y $COMMON_PACKAGES $FREEBSD_ONLY_PACKAGES 2>&1)"
+            command_status=$?
+        elif [ $command_status -eq 0 ]; then
+            file_log "ERROR" "No package in the repository catalogue matches py3*-fail2ban"
+            output="$output
+No package in the repository catalogue matches py3*-fail2ban"
+            command_status=1
+        fi
     else
         file_log "ERROR" "Unsupported operating system"
         command_status=1
