@@ -670,6 +670,7 @@ revert_ssh_config_changes() {
 
     sshd_dropin_file="${SSHD_CONFIG_FILE:-/etc/ssh/sshd_config.d/00-hardening.conf}"
     sshd_main_config="${SSHD_MAIN_CONFIG:-/etc/ssh/sshd_config}"
+    revert_status=0
 
     if [ -n "${SSH_CONFIG_BACKUP_FILE:-}" ]; then
         console_log "INFO" "Reverting SSH config using [ $SSH_CONFIG_BACKUP_FILE ]..."
@@ -682,15 +683,20 @@ revert_ssh_config_changes() {
         else
             console_log "ERROR" "Failed to restore SSH config"
             file_log "ERROR" "Failed to restore SSH config"
-            return 1
+            revert_status=1
         fi
     else
         # If no backup exists -> we created new SSH config file; delete it to revert
         console_log "INFO" "Removing SSH config..."
         file_log "INFO" "Removing SSH config..."
-        rm -f "$sshd_dropin_file"
-        console_log "INFO" "Removed SSH config file"
-        file_log "INFO" "Removed SSH config file"
+        if rm -f "$sshd_dropin_file"; then
+            console_log "INFO" "Removed SSH config file"
+            file_log "INFO" "Removed SSH config file"
+        else
+            console_log "ERROR" "Failed to remove SSH config file"
+            file_log "ERROR" "Failed to remove SSH config file"
+            revert_status=1
+        fi
     fi
 
     if [ -n "${SSHD_CONFIG_BACKUP_FILE:-}" ]; then
@@ -704,19 +710,26 @@ revert_ssh_config_changes() {
         else
             console_log "ERROR" "Failed to restore sshd_config"
             file_log "ERROR" "Failed to restore sshd_config"
-            return 1
+            revert_status=1
         fi
     fi
 
     # Try restarting SSH with original config
     if manage_service sshd restart >/dev/null 2>&1 || manage_service ssh restart >/dev/null 2>&1; then
-        console_log "INFO" "SSH service restarted with original configuration"
-        file_log "INFO" "SSH service restarted with original configuration"
+        if [ "$revert_status" -eq 0 ]; then
+            console_log "INFO" "SSH service restarted with original configuration"
+            file_log "INFO" "SSH service restarted with original configuration"
+        else
+            console_log "WARNING" "SSH service restarted, but the original configuration was not fully restored"
+            file_log "WARNING" "SSH service restarted, but the original configuration was not fully restored"
+        fi
     else
         console_log "ERROR" "Failed to restart SSH service even with original configuration"
         file_log "ERROR" "Failed to restart SSH service even with original configuration"
-        return 1
+        revert_status=1
     fi
+
+    return "$revert_status"
 }
 
 apt_get_update() {
