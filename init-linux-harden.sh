@@ -165,6 +165,7 @@ is_freebsd() {
 
 detect_os() {
     # Sets: OS_ID, OS_FAMILY
+
     # shellcheck source=/dev/null
     OS_ID=$(. /etc/os-release 2>/dev/null && echo "$ID")
     if [ -f /etc/debian_version ]; then # Debian/Ubuntu
@@ -317,7 +318,7 @@ manage_service() {
 ###################################### OPERATIONS #########################################
 
 reset_root_password() {
-    log "INFO" "Resetting root password"
+    log "INFO" "Resetting root password..."
 
     ROOT_PASSWORD=$(generate_password)
 
@@ -335,7 +336,7 @@ reset_root_password() {
 }
 
 revert_create_user() {
-    log "INFO" "Removing user [ $USERNAME ]"
+    log "INFO" "Removing user [ $USERNAME ]..."
 
     # Check if the user exists before attempting to remove
     if id "$USERNAME" >/dev/null 2>&1; then
@@ -358,7 +359,7 @@ revert_create_user() {
 }
 
 create_user() {
-    log "INFO" "Creating user [ $USERNAME ]"
+    log "INFO" "Creating user [ $USERNAME ]..."
 
     # Generate a 15-character random password
     USER_PASSWORD=$(generate_password)
@@ -386,7 +387,7 @@ create_user() {
 }
 
 user_privileged_access() {
-    log "INFO" "Granting sudo access to [ $USERNAME ]"
+    log "INFO" "Granting sudo access to [ $USERNAME ]..."
 
     if ! getent group wheel >/dev/null 2>&1 && ! getent group sudo >/dev/null 2>&1; then
         run_logged groupadd wheel
@@ -446,7 +447,7 @@ generate_ssh_key_pair() {
     key_type="$1"
     key_file="$2"
 
-    file_log "INFO" "Generating $key_type SSH key for user [ $USERNAME ]"
+    file_log "INFO" "Generating $key_type SSH key for user [ $USERNAME ]..."
     # Not run_logged: the passphrase is an argument, and run_logged writes arguments to the log
     if ! output=$(ssh-keygen -o -a 100 -t "$key_type" -f "$key_file" -N "$SSH_KEY_PASSPHRASE" -C "$USERNAME" -q 2>&1); then
         rm -f "$key_file" "$key_file.pub"
@@ -486,7 +487,7 @@ lock_authorized_keys() {
 }
 
 generate_ssh_key() {
-    log "INFO" "Generating SSH keys for [ $USERNAME ]"
+    log "INFO" "Generating SSH keys for [ $USERNAME ]..."
 
     user_group=$(id -gn "$USERNAME")
 
@@ -566,7 +567,7 @@ EOF
 }
 
 harden_ssh_config() {
-    log "INFO" "Hardening SSH"
+    log "INFO" "Hardening SSH..."
 
     SSHD_CONFIG_BACKUP_FILE=""
 
@@ -613,7 +614,7 @@ harden_ssh_config() {
 
 revert_ssh_config_changes() {
     # Revert backup and try restarting again
-    log "INFO" "Reverting SSH configuration"
+    log "INFO" "Reverting SSH configuration..."
 
     revert_status=0
 
@@ -664,7 +665,7 @@ apt_get_update() {
             return $command_status
         fi
         if [ "$warned" = false ]; then
-            log "WARNING" "Waiting for another apt process to release the apt lock"
+            log "WARNING" "Waiting for another apt process to release the apt lock..."
             warned=true
         fi
         sleep 10
@@ -684,7 +685,7 @@ run_zypper() {
 }
 
 install_packages() {
-    log "INFO" "Installing packages (~5 minutes)"
+    log "INFO" "Installing packages (~5 minutes)..."
 
     linux_only_packages="firewalld fail2ban"
     common_packages="curl sudo"
@@ -694,7 +695,7 @@ install_packages() {
         # Don't let timezone setting stop installation: make UTC server's timezone
         ln -fs /usr/share/zoneinfo/UTC /etc/localtime >/dev/null 2>&1
         log "WARNING" "Set the server timezone to UTC, so no package asks for it"
-        file_log "INFO" "Installing $common_packages $linux_only_packages using apt"
+        file_log "INFO" "Installing $common_packages $linux_only_packages using apt..."
         apt_get_update
         command_status=$?
         if [ $command_status -eq 0 ]; then
@@ -710,7 +711,7 @@ install_packages() {
         else
             epel_package="epel-release"
         fi
-        file_log "INFO" "Installing $epel_package $common_packages $linux_only_packages using dnf"
+        file_log "INFO" "Installing $epel_package $common_packages $linux_only_packages using dnf..."
         # shellcheck disable=SC2086
         run_logged dnf makecache &&
             run_logged dnf upgrade -y &&
@@ -719,7 +720,7 @@ install_packages() {
         command_status=$?
         ;;
     fedora)
-        file_log "INFO" "Installing $common_packages $linux_only_packages using dnf"
+        file_log "INFO" "Installing $common_packages $linux_only_packages using dnf..."
         # shellcheck disable=SC2086
         run_logged dnf makecache &&
             run_logged dnf upgrade -y &&
@@ -727,7 +728,7 @@ install_packages() {
         command_status=$?
         ;;
     suse)
-        file_log "INFO" "Installing $common_packages $linux_only_packages using zypper"
+        file_log "INFO" "Installing $common_packages $linux_only_packages using zypper..."
         run_logged zypper --non-interactive refresh
         command_status=$?
         if [ $command_status -eq 0 ]; then
@@ -749,7 +750,7 @@ install_packages() {
             sed -n 's/^py3\([0-9][0-9]*\)-fail2ban$/\1 &/p' | sort -n | tail -n 1 | cut -d' ' -f2)
         if [ $command_status -eq 0 ] && [ -n "$freebsd_fail2ban_package" ]; then
             freebsd_only_packages="$freebsd_fail2ban_package"
-            file_log "INFO" "Installing $common_packages $freebsd_only_packages using pkg"
+            file_log "INFO" "Installing $common_packages $freebsd_only_packages using pkg..."
             # shellcheck disable=SC2086
             run_logged env ASSUME_ALWAYS_YES=yes pkg install -y $common_packages $freebsd_only_packages
             command_status=$?
@@ -904,7 +905,7 @@ EOF
     else # Error in PF configuration
         log "ERROR" "Failed to load [ $PF_CONF_FILE ]"
 
-        log "INFO" "Reverting pf configuration"
+        log "INFO" "Reverting pf configuration..."
 
         if [ -n "$pf_conf_backup_file" ]; then
             restore_file "$PF_CONF_FILE" "$pf_conf_backup_file"
@@ -935,7 +936,7 @@ EOF
 }
 
 configure_firewall() {
-    log "INFO" "Configuring firewall"
+    log "INFO" "Configuring firewall..."
 
     if is_freebsd; then
         configure_firewall_freebsd
@@ -953,7 +954,7 @@ configure_firewall() {
 }
 
 revert_fail2ban_jail_file() {
-    log "INFO" "Reverting fail2ban configuration"
+    log "INFO" "Reverting fail2ban configuration..."
 
     if ! restore_file "$JAIL_LOCAL" "$JAIL_LOCAL_BACKUP"; then
         return 1
@@ -1005,7 +1006,7 @@ fail2ban_jail_settings() {
     JAIL_LOCAL_BACKUP="$BACKUP_FILE"
 
     # Get server's public IP
-    file_log "INFO" "Getting the public IP address"
+    file_log "INFO" "Getting the public IP address..."
     get_ip
     file_log "INFO" "Public IP address [ $PUBLIC_IP ]"
 
@@ -1013,7 +1014,7 @@ fail2ban_jail_settings() {
     jail_local_dir=$(dirname "$JAIL_LOCAL")
     touch "$jail_local_dir"/emptylog && chmod 644 "$jail_local_dir"/emptylog
 
-    file_log "INFO" "Adding jails to [ $JAIL_LOCAL ]"
+    file_log "INFO" "Adding jails to [ $JAIL_LOCAL ]..."
 
     cat <<EOF >"$JAIL_LOCAL"
 [DEFAULT]
@@ -1176,7 +1177,7 @@ EOF
 }
 
 configure_fail2ban() {
-    log "INFO" "Configuring fail2ban"
+    log "INFO" "Configuring fail2ban..."
 
     if is_freebsd; then
         if fail2ban_jail_settings "/usr/local/etc/fail2ban/jail.local"; then
@@ -1300,7 +1301,7 @@ main() {
 
     # Log script start
     start_time=$(date +%s)
-    log "INFO" "Starting $SCRIPT_NAME v$SCRIPT_VERSION"
+    log "INFO" "Starting $SCRIPT_NAME v$SCRIPT_VERSION..."
 
     # Reset root password if requested
     if [ "$RESET_ROOT" = true ]; then
