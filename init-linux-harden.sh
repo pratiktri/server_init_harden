@@ -139,6 +139,25 @@ log() {
     file_log "$1" "$2${3:+: $3}"
 }
 
+run_logged() {
+    # Runs a command and writes it, its exit code and its output to the log file
+    # Never pass a secret as an argument: arguments are logged. Use stdin instead.
+    # Sets: output
+    output=$("$@" 2>&1)
+    run_status=$?
+    file_log "INFO" "Ran [ $* ], exit $run_status: $output"
+    return $run_status
+}
+
+set_password() {
+    # $1: user, $2: password. The password goes in on stdin, because run_logged logs arguments
+    if command -v pw >/dev/null 2>&1; then # FreeBSD
+        printf '%s\n' "$2" | run_logged pw usermod "$1" -h 0
+    else # Linux
+        printf '%s\n%s\n' "$2" "$2" | run_logged passwd "$1"
+    fi
+}
+
 log_credentials() {
     message="$1"
     console_log "CREDENTIALS" "$message"
@@ -231,18 +250,16 @@ manage_service() {
     # Try systemctl first (systemd)
     if command -v systemctl >/dev/null 2>&1; then
         file_log "INFO" "Using systemctl for $service_name $action"
-        output=$(systemctl "$action" "$service_name" 2>&1)
+        run_logged systemctl "$action" "$service_name"
         command_status=$?
-        file_log "INFO" "systemctl $action output: $output"
         return $command_status
     fi
 
     # Try service command
     if command -v service >/dev/null 2>&1; then
         file_log "INFO" "Using service command for $service_name $action"
-        output=$(service "$service_name" "$action" 2>&1)
+        run_logged service "$service_name" "$action"
         command_status=$?
-        file_log "INFO" "service $action output: $output"
         return $command_status
     fi
 
@@ -253,21 +270,18 @@ manage_service() {
         enable)
             # Try to enable using chkconfig if available
             if command -v chkconfig >/dev/null 2>&1; then
-                output=$(chkconfig "$service_name" on 2>&1)
+                run_logged chkconfig "$service_name" on
                 command_status=$?
-                file_log "INFO" "chkconfig output: $output"
                 return $command_status
             elif command -v update-rc.d >/dev/null 2>&1; then
-                output=$(update-rc.d "$service_name" defaults 2>&1)
+                run_logged update-rc.d "$service_name" defaults
                 command_status=$?
-                file_log "INFO" "update-rc.d output: $output"
                 return $command_status
             fi
             ;;
         *)
-            output=$("/etc/init.d/$service_name" "$action" 2>&1)
+            run_logged "/etc/init.d/$service_name" "$action"
             command_status=$?
-            file_log "INFO" "init.d $action output: $output"
             return $command_status
             ;;
         esac
@@ -285,15 +299,8 @@ reset_root_password() {
 
     ROOT_PASSWORD=$(generate_password)
 
-    if command -v pw >/dev/null 2>&1; then # FreeBSD
-        output=$(printf '%s\n' "$ROOT_PASSWORD" | pw usermod root -h 0 2>&1)
-        command_status=$?
-    else # Linux
-        output=$(printf "%s\n%s\n" "${ROOT_PASSWORD}" "${ROOT_PASSWORD}" | passwd root 2>&1)
-        command_status=$?
-    fi
-
-    file_log "INFO" "$output"
+    set_password root "$ROOT_PASSWORD"
+    command_status=$?
 
     if [ $command_status -ne 0 ]; then
         ROOT_PASSWORD=""
@@ -312,12 +319,11 @@ revert_create_user() {
     if id "$USERNAME" >/dev/null 2>&1; then
         # Remove user and its home directory
         if command -v pw >/dev/null 2>&1; then # FreeBSD
-            output=$(pw userdel "$USERNAME" -r 2>&1)
+            run_logged pw userdel "$USERNAME" -r
         else # Linux
-            output=$(userdel -r "$USERNAME" 2>&1)
+            run_logged userdel -r "$USERNAME"
         fi
         command_status=$?
-        file_log "INFO" "$output"
 
         if [ $command_status -eq 0 ]; then
             log "INFO" "Removed user [ $USERNAME ] and its home directory"
@@ -338,16 +344,16 @@ create_user() {
     if command -v pw >/dev/null 2>&1; then
         # FreeBSD
         # No usable password until the generated one is set below
-        output=$(pw useradd "$USERNAME" -m -w no 2>&1 && printf '%s\n' "$USER_PASSWORD" | pw usermod "$USERNAME" -h 0 2>&1)
+        run_logged pw useradd "$USERNAME" -m -w no &&
+            set_password "$USERNAME" "$USER_PASSWORD"
         command_status=$?
     else
         # Linux
         sed -i.bak 's/^\(USERGROUPS_ENAB\s\).*/\1yes/' /etc/login.defs >/dev/null 2>&1 && rm -f /etc/login.defs.bak >/dev/null 2>&1
-        output=$(useradd -m "$USERNAME" 2>&1 && printf '%s\n%s\n' "$USER_PASSWORD" "$USER_PASSWORD" | passwd "$USERNAME" 2>&1)
+        run_logged useradd -m "$USERNAME" &&
+            set_password "$USERNAME" "$USER_PASSWORD"
         command_status=$?
     fi
-
-    file_log "INFO" "$output"
 
     if [ $command_status -eq 0 ]; then
         log "SUCCESS" "Created user [ $USERNAME ]"
@@ -364,9 +370,9 @@ user_privileged_access() {
 
     if ! getent group wheel >/dev/null 2>&1 && ! getent group sudo >/dev/null 2>&1; then
         if command -v pw >/dev/null 2>&1; then # FreeBSD
-            output=$(pw groupadd wheel 2>&1)
+            run_logged pw groupadd wheel
         else
-            output=$(groupadd wheel 2>&1)
+            run_logged groupadd wheel
         fi
         command_status=$?
     fi
@@ -374,11 +380,11 @@ user_privileged_access() {
     if getent group wheel >/dev/null 2>&1; then
         if command -v pw >/dev/null 2>&1; then # FreeBSD
             sudoers_dir="/usr/local/etc/sudoers.d"
-            output=$(pw groupmod wheel -m "$USERNAME" 2>&1)
+            run_logged pw groupmod wheel -m "$USERNAME"
             command_status=$?
         else # Fedora, RHEL, SUSE, Arch
             sudoers_dir="/etc/sudoers.d"
-            output=$(usermod -aG wheel "$USERNAME" 2>&1)
+            run_logged usermod -aG wheel "$USERNAME"
             command_status=$?
         fi
 
@@ -392,17 +398,15 @@ user_privileged_access() {
         fi
 
         if command -v visudo >/dev/null 2>&1 &&
-            ! sudoers_output=$(visudo -cf "$sudoers_dir"/wheel 2>&1); then
+            ! run_logged visudo -cf "$sudoers_dir"/wheel; then
             rm -f "$sudoers_dir"/wheel
             command_status=1
-            log "ERROR" "Failed to validate [ $sudoers_dir/wheel ]" "$sudoers_output"
+            log "ERROR" "Failed to validate [ $sudoers_dir/wheel ]"
         fi
     elif getent group sudo >/dev/null 2>&1; then # Debian, Ubuntu
-        output=$(usermod -aG sudo "$USERNAME" 2>&1)
+        run_logged usermod -aG sudo "$USERNAME"
         command_status=$?
     fi
-
-    file_log "INFO" "$output"
 
     if [ "$command_status" -eq 0 ]; then
         log "SUCCESS" "Granted sudo access to [ $USERNAME ]"
@@ -425,6 +429,7 @@ generate_ssh_key_pair() {
     key_file="$2"
 
     file_log "INFO" "Generating $key_type SSH key for user [ $USERNAME ]"
+    # Not run_logged: the passphrase is an argument, and run_logged writes arguments to the log
     if ! output=$(ssh-keygen -o -a 100 -t "$key_type" -f "$key_file" -N "$SSH_KEY_PASSPHRASE" -C "$USERNAME" -q 2>&1); then
         rm -f "$key_file" "$key_file.pub"
         log "ERROR" "Failed to generate $key_type SSH key for user [ $USERNAME ]" "$output"
@@ -453,11 +458,12 @@ lock_authorized_keys() {
     fi
 
     AUTHORIZED_KEYS_UNLOCK=""
-    if output=$($lock_command "$AUTHORIZED_KEYS" 2>&1); then
+    # shellcheck disable=SC2086
+    if run_logged $lock_command "$AUTHORIZED_KEYS"; then
         AUTHORIZED_KEYS_UNLOCK="$unlock_command $AUTHORIZED_KEYS"
         file_log "INFO" "Locked [ $AUTHORIZED_KEYS ], unlock with [ $AUTHORIZED_KEYS_UNLOCK ]"
     else
-        log "WARNING" "Failed to lock [ $AUTHORIZED_KEYS ] against changes" "$output"
+        log "WARNING" "Failed to lock [ $AUTHORIZED_KEYS ] against changes"
     fi
 }
 
@@ -506,12 +512,12 @@ generate_ssh_key() {
     fi
 
     # Set proper permissions on authorized_keys
-    if ! output=$(chown "$USERNAME:$user_group" "$AUTHORIZED_KEYS" 2>&1); then
-        log "ERROR" "Failed to change owner of [ $AUTHORIZED_KEYS ]" "$output"
+    if ! run_logged chown "$USERNAME:$user_group" "$AUTHORIZED_KEYS"; then
+        log "ERROR" "Failed to change owner of [ $AUTHORIZED_KEYS ]"
         return 1
     fi
-    if ! output=$(chmod 400 "$AUTHORIZED_KEYS" 2>&1); then
-        log "ERROR" "Failed to set permissions of [ $AUTHORIZED_KEYS ]" "$output"
+    if ! run_logged chmod 400 "$AUTHORIZED_KEYS"; then
+        log "ERROR" "Failed to set permissions of [ $AUTHORIZED_KEYS ]"
         return 1
     fi
     lock_authorized_keys
@@ -558,11 +564,7 @@ sshd_config_includes_hardening_first() {
 }
 
 verify_ssh_hardening() {
-    output=$(sshd -T -C user="$USERNAME",host=localhost,addr=127.0.0.1 2>&1)
-    command_status=$?
-    file_log "INFO" "$output"
-
-    if [ $command_status -ne 0 ]; then
+    if ! run_logged sshd -T -C user="$USERNAME",host=localhost,addr=127.0.0.1; then
         log "ERROR" "Failed to check effective SSH configuration"
         return 1
     fi
@@ -602,8 +604,8 @@ harden_ssh_config() {
     if [ -f "$SSHD_CONFIG_FILE" ]; then
         # Create backup with timestamps
         SSH_CONFIG_BACKUP_FILE="${SSHD_CONFIG_FILE}.bak.${TIMESTAMP}"
-        if ! output=$(cp -p "$SSHD_CONFIG_FILE" "$SSH_CONFIG_BACKUP_FILE" 2>&1); then
-            log "ERROR" "Failed to back up [ $SSHD_CONFIG_FILE ]" "$output"
+        if ! run_logged cp -p "$SSHD_CONFIG_FILE" "$SSH_CONFIG_BACKUP_FILE"; then
+            log "ERROR" "Failed to back up [ $SSHD_CONFIG_FILE ]"
             return 1
         fi
         file_log "INFO" "Backed up [ $SSHD_CONFIG_FILE ] to [ $SSH_CONFIG_BACKUP_FILE ]"
@@ -620,8 +622,8 @@ EOF
 
     if [ -f "$SSHD_MAIN_CONFIG" ] && ! sshd_config_includes_hardening_first; then
         SSHD_CONFIG_BACKUP_FILE="${SSHD_MAIN_CONFIG}.bak.${TIMESTAMP}"
-        if ! output=$(cp -p "$SSHD_MAIN_CONFIG" "$SSHD_CONFIG_BACKUP_FILE" 2>&1); then
-            log "ERROR" "Failed to back up [ $SSHD_MAIN_CONFIG ]" "$output"
+        if ! run_logged cp -p "$SSHD_MAIN_CONFIG" "$SSHD_CONFIG_BACKUP_FILE"; then
+            log "ERROR" "Failed to back up [ $SSHD_MAIN_CONFIG ]"
             # Never restore from a partial backup
             rm -f "$SSHD_CONFIG_BACKUP_FILE"
             SSHD_CONFIG_BACKUP_FILE=""
@@ -715,7 +717,7 @@ apt_get_update() {
     waited=0
     warned=false
     while :; do
-        output=$(LC_ALL=C DEBIAN_FRONTEND=noninteractive apt-get update -y 2>&1)
+        run_logged env LC_ALL=C DEBIAN_FRONTEND=noninteractive apt-get update -y
         command_status=$?
         if [ $command_status -eq 0 ]; then
             return 0
@@ -736,15 +738,12 @@ apt_get_update() {
     done
 }
 
-zypper_status_ok() {
+run_zypper() {
     # zypper exits 102 when a reboot is needed and 103 when zypper must be restarted
-    case "$2" in
-    0) return 0 ;;
-    102 | 103)
-        file_log "INFO" "zypper $1 returned $2"
-        return 0
-        ;;
-    *) return "$2" ;;
+    run_logged zypper --non-interactive "$@"
+    case $? in
+    0 | 102 | 103) return 0 ;;
+    *) return 1 ;;
     esac
 }
 
@@ -767,9 +766,8 @@ install_packages() {
         command_status=$?
         if [ $command_status -eq 0 ]; then
             # shellcheck disable=SC2086
-            output="$output
-$(DEBIAN_FRONTEND=noninteractive apt-get upgrade -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold -o DPkg::Lock::Timeout=300 2>&1 &&
-                DEBIAN_FRONTEND=noninteractive apt-get install -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold -o DPkg::Lock::Timeout=300 --no-install-recommends python3-systemd $common_packages $linux_only_packages 2>&1)"
+            run_logged env DEBIAN_FRONTEND=noninteractive apt-get upgrade -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold -o DPkg::Lock::Timeout=300 &&
+                run_logged env DEBIAN_FRONTEND=noninteractive apt-get install -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold -o DPkg::Lock::Timeout=300 --no-install-recommends python3-systemd $common_packages $linux_only_packages
             command_status=$?
         fi
     elif [ -f /etc/rocky-release ] || [ -f /etc/almalinux-release ] || [ -f /etc/centos-release ] ||
@@ -781,38 +779,40 @@ $(DEBIAN_FRONTEND=noninteractive apt-get upgrade -y -o Dpkg::Options::=--force-c
         fi
         file_log "INFO" "Installing $epel_package $common_packages $linux_only_packages using dnf"
         # shellcheck disable=SC2086
-        output=$(dnf makecache 2>&1 && dnf upgrade -y 2>&1 && dnf install -y "$epel_package" 2>&1 && dnf install -y $common_packages $linux_only_packages 2>&1)
+        run_logged dnf makecache &&
+            run_logged dnf upgrade -y &&
+            run_logged dnf install -y "$epel_package" &&
+            run_logged dnf install -y $common_packages $linux_only_packages
         command_status=$?
     elif [ -f /etc/fedora-release ]; then # Fedora
         file_log "INFO" "Installing $common_packages $linux_only_packages using dnf"
         # shellcheck disable=SC2086
-        output=$(dnf makecache 2>&1 && dnf upgrade -y 2>&1 && dnf install -y $common_packages $linux_only_packages 2>&1)
+        run_logged dnf makecache &&
+            run_logged dnf upgrade -y &&
+            run_logged dnf install -y $common_packages $linux_only_packages
         command_status=$?
     elif [ -f /etc/SuSE-release ] || [ -f /etc/SUSE-brand ] || command -v zypper >/dev/null 2>&1; then # SUSE
         file_log "INFO" "Installing $common_packages $linux_only_packages using zypper"
-        output=$(zypper --non-interactive refresh 2>&1)
+        run_logged zypper --non-interactive refresh
         command_status=$?
         if [ $command_status -eq 0 ]; then
-            output="$output
-$(zypper --non-interactive update -y 2>&1)"
-            zypper_status_ok update $?
+            run_zypper update -y
             command_status=$?
         fi
         if [ $command_status -eq 0 ]; then
             # shellcheck disable=SC2086
-            output="$output
-$(zypper --non-interactive install -y $common_packages $linux_only_packages 2>&1)"
-            zypper_status_ok install $?
+            run_zypper install -y $common_packages $linux_only_packages
             command_status=$?
         fi
     elif [ -f /etc/arch-release ] || command -v pacman >/dev/null 2>&1; then # Arch Linux
         file_log "INFO" "Installing $common_packages $linux_only_packages using pacman"
         # shellcheck disable=SC2086
-        output=$(pacman -Sy 2>&1 && pacman -S --noconfirm $common_packages $linux_only_packages 2>&1)
+        run_logged pacman -Sy &&
+            run_logged pacman -S --noconfirm $common_packages $linux_only_packages
         command_status=$?
     elif [ "$(uname -s)" = "FreeBSD" ]; then # FreeBSD
         # First run bootstraps pkg, which asks a question unless ASSUME_ALWAYS_YES is set
-        output=$(ASSUME_ALWAYS_YES=yes pkg update 2>&1)
+        run_logged env ASSUME_ALWAYS_YES=yes pkg update
         command_status=$?
         # fail2ban is packaged per Python version; take the newest from the catalogue
         freebsd_fail2ban_package=$(ASSUME_ALWAYS_YES=yes pkg rquery -g '%n' 'py3*-fail2ban' 2>/dev/null |
@@ -821,8 +821,7 @@ $(zypper --non-interactive install -y $common_packages $linux_only_packages 2>&1
             freebsd_only_packages="$freebsd_fail2ban_package"
             file_log "INFO" "Installing $common_packages $freebsd_only_packages using pkg"
             # shellcheck disable=SC2086
-            output="$output
-$(ASSUME_ALWAYS_YES=yes pkg install -y $common_packages $freebsd_only_packages 2>&1)"
+            run_logged env ASSUME_ALWAYS_YES=yes pkg install -y $common_packages $freebsd_only_packages
             command_status=$?
         elif [ $command_status -eq 0 ]; then
             log "ERROR" "Failed to find a package that matches [ py3*-fail2ban ]"
@@ -832,8 +831,6 @@ $(ASSUME_ALWAYS_YES=yes pkg install -y $common_packages $freebsd_only_packages 2
         log "ERROR" "Failed to detect a supported operating system"
         command_status=1
     fi
-
-    file_log "INFO" "Applications installation output: $output"
 
     if [ $command_status -eq 0 ]; then
         log "SUCCESS" "Installed packages"
@@ -846,27 +843,20 @@ $(ASSUME_ALWAYS_YES=yes pkg install -y $common_packages $freebsd_only_packages 2
 configure_firewall_linux() {
     # Debian/Ubuntu -> Disable ufw if active
     if command -v ufw >/dev/null 2>&1 && ufw status 2>&1 | grep -q "Status: active"; then
-        output=$(ufw disable 2>&1)
-        log "WARNING" "Disabled ufw, because firewalld replaces it" "$output"
-        output=$(systemctl disable --now ufw 2>&1)
-        file_log "INFO" "$output"
+        run_logged ufw disable
+        log "WARNING" "Disabled ufw, because firewalld replaces it"
+        run_logged systemctl disable --now ufw
     fi
 
     # Enable Firewalld
-    if ! output=$(systemctl enable --now firewalld 2>&1); then
-        log "ERROR" "Failed to start firewalld" "$output"
+    if ! run_logged systemctl enable --now firewalld; then
+        log "ERROR" "Failed to start firewalld"
         return 1
     fi
-    file_log "INFO" "Enabled firewalld: $output"
 
-    output=$(firewall-cmd --permanent --add-service=ssh 2>&1)
-    file_log "INFO" "Allow SSH: $output"
-
-    output=$(firewall-cmd --permanent --add-service=http 2>&1)
-    file_log "INFO" "Allow HTTP: $output"
-
-    output=$(firewall-cmd --permanent --add-service=https 2>&1)
-    file_log "INFO" "Allow HTTPS: $output"
+    for service in ssh http https; do
+        run_logged firewall-cmd --permanent --add-service="$service"
+    done
 
     # Drop what the image opened: only ssh, http, https and dhcpv6-client stay
     services=$(firewall-cmd --permanent --list-services 2>&1)
@@ -878,8 +868,7 @@ configure_firewall_linux() {
         # loses it without the client
         ssh | http | https | dhcpv6-client) ;;
         *)
-            output=$(firewall-cmd --permanent --remove-service="$service" 2>&1)
-            file_log "INFO" "Removed service [ $service ]: $output"
+            run_logged firewall-cmd --permanent --remove-service="$service"
             removed_services="$removed_services $service"
             ;;
         esac
@@ -892,17 +881,14 @@ configure_firewall_linux() {
     ports=$(firewall-cmd --permanent --list-ports 2>&1)
     file_log "INFO" "Permanent ports before cleanup: $ports"
     for port in $ports; do
-        output=$(firewall-cmd --permanent --remove-port="$port" 2>&1)
-        file_log "INFO" "Removed port [ $port ]: $output"
+        run_logged firewall-cmd --permanent --remove-port="$port"
     done
 
     # Enable Firewall
-    output=$(firewall-cmd --reload 2>&1)
-    file_log "INFO" "Reload firewalld service: $output"
+    run_logged firewall-cmd --reload
 
     # Verify Firewall is active
-    output=$(firewall-cmd --list-services 2>&1)
-    file_log "INFO" "Active services: $output"
+    run_logged firewall-cmd --list-services
 
     active_services=" $(printf '%s' "$output" | tr '\n' ' ') "
     for service in ssh http https; do
@@ -934,9 +920,8 @@ configure_firewall_freebsd() {
     # Create backup with timestamps
     if [ -f "$PF_CONF_FILE" ]; then
         pf_conf_backup_file="${PF_CONF_FILE}.bak.${TIMESTAMP}"
-        output=$(mv "$PF_CONF_FILE" "$pf_conf_backup_file" 2>&1)
+        run_logged mv "$PF_CONF_FILE" "$pf_conf_backup_file"
         file_log "INFO" "Backed up [ $PF_CONF_FILE ] to [ $pf_conf_backup_file ]"
-        file_log "INFO" "$output"
     fi
 
     touch "$PF_CONF_FILE"
@@ -966,25 +951,24 @@ pass in inet proto icmp from any to any icmp-type echoreq keep state
 pass in inet6 proto icmp6 from any to any icmp6-type { echoreq, neighbrsol, neighbradv, routeradv } keep state
 EOF
 
-    output=$(manage_service pf enable && manage_service pf start)
-    file_log "INFO" "$output"
+    run_logged manage_service pf enable &&
+        run_logged manage_service pf start
 
     # Verify rules and load configuration
-    output=$(pfctl -nf "$PF_CONF_FILE" 2>&1 && pfctl -vvf "$PF_CONF_FILE" 2>&1)
+    run_logged pfctl -nf "$PF_CONF_FILE" &&
+        run_logged pfctl -vvf "$PF_CONF_FILE"
     command_status=$?
-    file_log "INFO" "$output"
 
     # On config success, enable PF & pflog on boot
     if [ $command_status -eq 0 ]; then
-        output=$(pfctl -e 2>/dev/null || true)
-        file_log "INFO" "Enabled pf: $output"
+        run_logged pfctl -e
 
         # Enable the PF firewall service on boot
-        output=$(sysrc pf_enable="YES" 2>&1 && sysrc pf_rules="$PF_CONF_FILE" 2>&1)
+        run_logged sysrc pf_enable="YES" &&
+            run_logged sysrc pf_rules="$PF_CONF_FILE"
         command_status=$?
-        file_log "INFO" "$output"
         if [ $command_status -ne 0 ]; then
-            log "ERROR" "Failed to enable pf at boot" "$output"
+            log "ERROR" "Failed to enable pf at boot"
             return 1
         fi
 
@@ -994,11 +978,12 @@ EOF
         fi
 
         # Logging only, so a pflog problem is not fatal
-        output=$(sysrc pflog_enable="YES" 2>&1 && sysrc pflog_logfile="/var/log/pflog" 2>&1 && service pflog start 2>&1)
+        run_logged sysrc pflog_enable="YES" &&
+            run_logged sysrc pflog_logfile="/var/log/pflog" &&
+            run_logged service pflog start
         pflog_status=$?
-        file_log "INFO" "$output"
         if [ $pflog_status -ne 0 ]; then
-            log "WARNING" "Failed to enable packet logging with pflog" "$output"
+            log "WARNING" "Failed to enable packet logging with pflog"
         fi
 
         file_log "SUCCESS" "Configured pf"
@@ -1024,11 +1009,9 @@ EOF
             fi
         else
             # There was no pf.conf before: turn PF off and remove the new file
-            output=$(manage_service pf stop 2>&1)
-            file_log "INFO" "$output"
+            run_logged manage_service pf stop
 
-            output=$(sysrc pf_enable="NO" 2>&1)
-            file_log "INFO" "$output"
+            run_logged sysrc pf_enable="NO"
 
             rm -f "$PF_CONF_FILE"
             log "INFO" "Removed [ $PF_CONF_FILE ], pf was not in use before"
@@ -1123,8 +1106,8 @@ fail2ban_jail_settings() {
     # Backup jail.local if it exists
     if [ -f "$JAIL_LOCAL" ]; then
         JAIL_LOCAL_BACKUP="${JAIL_LOCAL}.bak.${TIMESTAMP}"
-        if ! output=$(cp "$JAIL_LOCAL" "$JAIL_LOCAL_BACKUP" 2>&1); then
-            log "ERROR" "Failed to back up [ $JAIL_LOCAL ]" "$output"
+        if ! run_logged cp "$JAIL_LOCAL" "$JAIL_LOCAL_BACKUP"; then
+            log "ERROR" "Failed to back up [ $JAIL_LOCAL ]"
             JAIL_LOCAL_BACKUP=""
             return 1
         fi
@@ -1247,8 +1230,7 @@ EOF
         if touch /var/log/fail2ban.log && chmod 640 /var/log/fail2ban.log; then
             # A file created by root gets the wrong label on SELinux systems
             if command -v restorecon >/dev/null 2>&1; then
-                output=$(restorecon /var/log/fail2ban.log 2>&1)
-                file_log "INFO" "restorecon /var/log/fail2ban.log: $output"
+                run_logged restorecon /var/log/fail2ban.log
             fi
             file_log "INFO" "Created [ /var/log/fail2ban.log ]"
         else
@@ -1256,10 +1238,10 @@ EOF
         fi
     fi
 
-    output=$(fail2ban-client -t 2>&1 && manage_service fail2ban enable && manage_service fail2ban restart)
+    run_logged fail2ban-client -t &&
+        run_logged manage_service fail2ban enable &&
+        run_logged manage_service fail2ban restart
     command_status=$?
-
-    file_log "INFO" "$output"
 
     if [ $command_status -ne 0 ]; then
         log "ERROR" "Failed to start fail2ban"
@@ -1276,8 +1258,8 @@ fail2ban_freebsd_pf_conf() {
     # Backup the pf configuration file
     if [ -f "$PF_CONF_FILE" ]; then
         pf_f2b_backup_file="${PF_CONF_FILE}.f2b.bak.${TIMESTAMP}"
-        if ! output=$(cp "$PF_CONF_FILE" "$pf_f2b_backup_file" 2>&1); then
-            log "ERROR" "Failed to back up [ $PF_CONF_FILE ]" "$output"
+        if ! run_logged cp "$PF_CONF_FILE" "$pf_f2b_backup_file"; then
+            log "ERROR" "Failed to back up [ $PF_CONF_FILE ]"
             return 1
         fi
         file_log "INFO" "Backed up [ $PF_CONF_FILE ] to [ $pf_f2b_backup_file ]"
@@ -1293,9 +1275,9 @@ EOF
     fi
 
     # Verify rules and load configuration
-    output=$(pfctl -nf "$PF_CONF_FILE" 2>&1 && pfctl -vvf "$PF_CONF_FILE" 2>&1)
+    run_logged pfctl -nf "$PF_CONF_FILE" &&
+        run_logged pfctl -vvf "$PF_CONF_FILE"
     command_status=$?
-    file_log "INFO" "$output"
 
     if [ $command_status -ne 0 ]; then
         log "ERROR" "Failed to load [ $PF_CONF_FILE ] with the fail2ban anchor"
