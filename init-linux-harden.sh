@@ -694,10 +694,26 @@ install_packages() {
         fi
     elif command -v pacman >/dev/null 2>&1; then # Arch Linux
         file_log "INFO" "Installing $common_packages $linux_only_packages using pacman"
+        # A kernel upgrade deletes the modules of the running kernel, but firewalld may still need to load some
+        running_modules="/usr/lib/modules/$(uname -r)"
+        modules_copy="/usr/lib/modules.copy" # Not in modules/, where each directory is a kernel version
+        if [ -d "$running_modules/kernel" ]; then
+            if ! run_logged cp -al "$running_modules" "$modules_copy"; then
+                run_logged rm -rf "$modules_copy" # Never restore from a partial copy
+                log "WARNING" "Failed to copy the modules of the running kernel [ $running_modules ]"
+            fi
+        fi
         # shellcheck disable=SC2086
-        run_logged pacman -Sy &&
-            run_logged pacman -S --noconfirm $common_packages $linux_only_packages
+        run_logged pacman -Syu --noconfirm $common_packages $linux_only_packages
         command_status=$?
+        if [ -d "$modules_copy" ]; then
+            if [ -d "$running_modules/kernel" ]; then
+                run_logged rm -rf "$modules_copy"
+            elif ! run_logged rm -rf "$running_modules" ||
+                ! run_logged mv "$modules_copy" "$running_modules"; then
+                log "WARNING" "Failed to restore the modules of the running kernel [ $running_modules ]"
+            fi
+        fi
     elif is_freebsd; then
         # First run bootstraps pkg, which asks a question unless ASSUME_ALWAYS_YES is set
         run_logged env ASSUME_ALWAYS_YES=yes pkg update
