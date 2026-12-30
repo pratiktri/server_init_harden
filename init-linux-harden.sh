@@ -797,6 +797,7 @@ configure_firewall_linux() {
 
 configure_firewall_freebsd() {
     PF_CONF_FILE="/etc/pf.conf"
+    PF_CONF_BACKUP_FILE=""
 
     # Create backup with timestamps
     if [ -f "$PF_CONF_FILE" ]; then
@@ -867,21 +868,34 @@ EOF
         console_log "INFO" "Reverting PF configuration..."
         file_log "INFO" "Reverting PF configuration..."
 
-        if cp "$PF_CONF_BACKUP_FILE" "$PF_CONF_FILE" >/dev/null 2>&1; then
-            console_log "INFO" "Restored [ $PF_CONF_FILE ]"
-            file_log "INFO" "Restored [ $PF_CONF_FILE ]"
-        else
-            console_log "ERROR" "Failed to restore $PF_CONF_FILE"
-            file_log "ERROR" "Failed to restore $PF_CONF_FILE"
-        fi
+        if [ -n "$PF_CONF_BACKUP_FILE" ]; then
+            if cp "$PF_CONF_BACKUP_FILE" "$PF_CONF_FILE" >/dev/null 2>&1; then
+                console_log "INFO" "Restored [ $PF_CONF_FILE ]"
+                file_log "INFO" "Restored [ $PF_CONF_FILE ]"
+            else
+                console_log "ERROR" "Failed to restore $PF_CONF_FILE"
+                file_log "ERROR" "Failed to restore $PF_CONF_FILE"
+            fi
 
-        # Load original PF config
-        if pfctl -vvnf $PF_CONF_FILE >/dev/null 2>&1 && pfctl -f $PF_CONF_FILE >/dev/null 2>&1; then
-            console_log "INFO" "Restarted PF with original configuration"
-            file_log "INFO" "Restarted PF with original configuration"
+            # Load original PF config
+            if pfctl -vvnf $PF_CONF_FILE >/dev/null 2>&1 && pfctl -f $PF_CONF_FILE >/dev/null 2>&1; then
+                console_log "INFO" "Restarted PF with original configuration"
+                file_log "INFO" "Restarted PF with original configuration"
+            else
+                console_log "ERROR" "Failed to restart PF even with original configuration"
+                file_log "ERROR" "Failed to restart PF even with original configuration"
+            fi
         else
-            console_log "ERROR" "Failed to restart PF even with original configuration"
-            file_log "ERROR" "Failed to restart PF even with original configuration"
+            # There was no pf.conf before: turn PF off and remove the new file
+            output=$(manage_service pf stop 2>&1)
+            file_log "INFO" "$output"
+
+            output=$(sysrc pf_enable="NO" 2>&1)
+            file_log "INFO" "$output"
+
+            rm -f "$PF_CONF_FILE"
+            console_log "INFO" "Removed [ $PF_CONF_FILE ]. PF was not in use before"
+            file_log "INFO" "Removed [ $PF_CONF_FILE ]. PF was not in use before"
         fi
 
         return $command_status
@@ -1126,13 +1140,17 @@ EOF
 
 fail2ban_freebsd_pf_conf() {
     PF_CONF_FILE="/etc/pf.conf"
+    PF_F2B_BACKUP_FILE=""
 
     # Backup the pf configuration file
     if [ -f "$PF_CONF_FILE" ]; then
-        PF_CONF_BACKUP_FILE="${PF_CONF_FILE}.bak.${TIMESTAMP}"
-        output=$(cp "$PF_CONF_FILE" "$PF_CONF_BACKUP_FILE" 2>&1)
-        file_log "INFO" "Backed up existing configuration to $PF_CONF_BACKUP_FILE"
-        file_log "INFO" "$output"
+        PF_F2B_BACKUP_FILE="${PF_CONF_FILE}.f2b.bak.${TIMESTAMP}"
+        if ! output=$(cp "$PF_CONF_FILE" "$PF_F2B_BACKUP_FILE" 2>&1); then
+            console_log "ERROR" "Failed to back up [ $PF_CONF_FILE ]"
+            file_log "ERROR" "Failed to back up [ $PF_CONF_FILE ]: $output"
+            return 1
+        fi
+        file_log "INFO" "Backed up existing configuration to $PF_F2B_BACKUP_FILE"
     fi
 
     # Add fail2ban table to PF configuration
@@ -1155,12 +1173,12 @@ EOF
         console_log "ERROR" "Failed to restart pf post fail2ban. Reverting pf.config..."
         file_log "ERROR" "Failed to restart pf post fail2ban. Reverting pf.config..."
 
-        if cp "$PF_CONF_BACKUP_FILE" "$PF_CONF_FILE" >/dev/null 2>&1; then
-            console_log "INFO" "Restored pf.conf to original version"
-            file_log "INFO" "Restored pf.conf to original version"
+        if [ -n "$PF_F2B_BACKUP_FILE" ] && cp "$PF_F2B_BACKUP_FILE" "$PF_CONF_FILE" >/dev/null 2>&1; then
+            console_log "INFO" "Restored pf.conf to the firewall rules written by this script"
+            file_log "INFO" "Restored pf.conf to the firewall rules written by this script"
         else
             console_log "ERROR" "Failed to restore pf.conf"
-            file_log "INFO" "Failed to restore pf.conf"
+            file_log "ERROR" "Failed to restore pf.conf"
             return 1
         fi
 
