@@ -1485,8 +1485,12 @@ main() {
 
     echo
     echo "Press [Enter] to continue. [Ctrl + c] to cancel..."
-    # shellcheck disable=SC2162,SC2034
-    read dummy
+    # stdin is the script when run through a pipe, and /dev/tty can exist
+    # without being openable
+    if (: </dev/tty) 2>/dev/null; then
+        # shellcheck disable=SC2162,SC2034
+        read dummy </dev/tty
+    fi
 
     # Log script start
     START_TIME=$(date +%s)
