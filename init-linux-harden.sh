@@ -1121,7 +1121,7 @@ revert_fail2ban_jail_file() {
             file_log "INFO" "Restored jail.local to original version"
         else
             console_log "ERROR" "Failed to restore jail.local"
-            file_log "INFO" "Failed to restore jail.local"
+            file_log "ERROR" "Failed to restore jail.local"
             return 1
         fi
     else
@@ -1188,7 +1188,7 @@ fail2ban_jail_settings() {
     fi
 
     # Get server's public IP
-    file_log "Getting server's public IP..."
+    file_log "INFO" "Getting server's public IP..."
     get_ip
     file_log "INFO" "Server public IP: $PUBLIC_IP"
 
