@@ -20,9 +20,9 @@ SYNOPSIS
 DESCRIPTION
     Following security hardening operations are performed:
         - Reset root password (optional)
-        - SSH Hardening (disables root login & password auth)
         - New user with privileged access (optional)
         - Generate OpenSSH keys for the new user
+        - SSH Hardening (disables root login & password auth)
         - Sets up Firewalld/pf firewall rules
         - Configures Fail2ban for intrusion prevention
 
@@ -1175,14 +1175,7 @@ main() {
         # Continue regardless of error
     fi
 
-    # Step 2: Configure SSH
-    if ! harden_ssh_config; then
-        console_log "ERROR" "Failed to update ssh configuration to harden it"
-        print_log_file_details
-        return 1 # Abort on error
-    fi
-
-    # Step 3: Create new user
+    # Step 2: Create new user
     if ! create_user; then
         print_log_file_details
         return 1 # Abort on error
@@ -1192,9 +1185,16 @@ main() {
         return 1 # Abort on error
     fi
 
-    # Step 4: Generate SSH key for user
+    # Step 3: Generate SSH key for user
     if ! generate_ssh_key "$USERNAME"; then
         console_log "ERROR" "Failed to generate SSH key for [ $USERNAME ]"
+        print_log_file_details
+        return 1 # Abort on error
+    fi
+
+    # Step 4: Configure SSH
+    if ! harden_ssh_config; then
+        console_log "ERROR" "Failed to update ssh configuration to harden it"
         print_log_file_details
         return 1 # Abort on error
     fi
