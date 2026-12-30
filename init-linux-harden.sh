@@ -8,6 +8,9 @@ LOG_FILE_NAME="/var/log/${SCRIPT_NAME}_${TIMESTAMP}.log"
 USERNAME=""
 RESET_ROOT=false
 PQ_KEY_ALGO="ssh-mldsa44-ed25519"
+SSH_KEY_FILE=""
+SSH_PQ_KEY_FILE=""
+PRIVATE_KEYS_PRINTED=false
 
 usage() {
     cat <<EOF
@@ -492,6 +495,7 @@ generate_ssh_key() {
         log_credentials "Post-quantum ML-DSA-44/Ed25519 public key content:"
         log_credentials "[$(cat "$SSH_PQ_KEY_FILE.pub")]"
     fi
+    PRIVATE_KEYS_PRINTED=true
 }
 
 sshd_config_includes_hardening_first() {
@@ -1200,6 +1204,44 @@ configure_fail2ban() {
     fi
 }
 
+delete_private_keys() {
+    if [ -n "$SSH_KEY_FILE" ]; then
+        rm -f "$SSH_KEY_FILE" "$SSH_KEY_FILE.pub"
+    fi
+    if [ -n "$SSH_PQ_KEY_FILE" ]; then
+        rm -f "$SSH_PQ_KEY_FILE" "$SSH_PQ_KEY_FILE.pub"
+    fi
+}
+
+delete_private_keys_on_early_stop() {
+    if [ ! -f "$SSH_KEY_FILE" ] && [ ! -f "$SSH_PQ_KEY_FILE" ]; then
+        return 0
+    fi
+
+    delete_private_keys
+    if [ -f "$SSH_KEY_FILE" ] || [ -f "$SSH_PQ_KEY_FILE" ]; then
+        console_log "ERROR" "Failed to remove the private SSH keys from [ $ssh_dir ]"
+        file_log "ERROR" "Failed to remove the private SSH keys from [ $ssh_dir ]"
+    elif [ "$PRIVATE_KEYS_PRINTED" = true ]; then
+        console_log "WARNING" "Private SSH keys were removed from the server. The copy printed above is the only one."
+        file_log "WARNING" "Private SSH keys were removed from the server on early stop"
+    else
+        console_log "WARNING" "Private SSH keys were removed from the server before they were printed"
+        file_log "WARNING" "Private SSH keys were removed from the server before they were printed"
+    fi
+}
+
+on_exit() {
+    exit_status=$?
+    delete_private_keys_on_early_stop
+    exit "$exit_status"
+}
+
+on_signal() {
+    delete_private_keys_on_early_stop
+    exit "$1"
+}
+
 print_credentials_and_clean_up() {
     echo
     echo "#########################################################################################"
@@ -1242,10 +1284,8 @@ print_credentials_and_clean_up() {
         echo
     fi
 
-    rm -f "$SSH_KEY_FILE" "$SSH_KEY_FILE.pub"
+    delete_private_keys
     if [ -n "$SSH_PQ_KEY_FILE" ]; then
-        rm -f "$SSH_PQ_KEY_FILE" "$SSH_PQ_KEY_FILE.pub"
-
         echo "Post-quantum SSH key next steps:"
         echo "  - Check support on your laptop: ssh -Q key | grep -x ssh-mldsa44-ed25519"
         echo "  - If it prints a line, use the post-quantum key to log in."
@@ -1262,6 +1302,11 @@ print_credentials_and_clean_up() {
 }
 
 main() {
+    trap on_exit EXIT
+    trap 'on_signal 129' HUP
+    trap 'on_signal 130' INT
+    trap 'on_signal 143' TERM
+
     parse_and_validate_args "$@"
     create_log_file
     clear
