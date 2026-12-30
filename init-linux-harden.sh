@@ -70,6 +70,8 @@ EOF
 }
 
 parse_and_validate_args() {
+    # $@: Script arguments
+
     while [ "$#" -gt 0 ]; do
         case "$1" in
         -u | --username)
@@ -136,7 +138,11 @@ console_log() {
 }
 
 log() {
-    # Console and log file. $3 (optional): detail for the log file only
+    # Writes to the console and the log file
+    # $1: Log level
+    # $2: Log message
+    # $3 (optional): Detail for the log file only
+
     console_log "$1" "$2"
     file_log "$1" "$2${3:+: $3}"
 }
@@ -144,7 +150,9 @@ log() {
 run_logged() {
     # Runs a command and writes it, its exit code and its output to the log file
     # Never pass a secret as an argument: arguments are logged. Use stdin instead.
+    # $@: Command and its arguments
     # Sets: output
+
     output=$("$@" 2>&1)
     run_status=$?
     file_log "INFO" "Ran [ $* ], exit $run_status: $output"
@@ -177,8 +185,10 @@ detect_os() {
 }
 
 backup_file() {
-    # $1: file, $2 (optional): extra word in the backup name
+    # $1: File to back up
+    # $2 (optional): Extra word in the backup name
     # Sets: BACKUP_FILE, empty when there was no file to back up
+
     BACKUP_FILE=""
     if [ ! -f "$1" ]; then
         return 0
@@ -194,7 +204,9 @@ backup_file() {
 }
 
 restore_file() {
-    # $1: file, $2: its backup. An empty $2: this script created $1, so remove it
+    # $1: File to restore
+    # $2: Its backup. Empty when this script created $1, which is then removed
+
     if [ -n "$2" ]; then
         restore_message="Restored [ $1 ]"
         restore_failure="Failed to restore [ $1 ]"
@@ -215,7 +227,10 @@ restore_file() {
 }
 
 set_password() {
-    # $1: user, $2: password. The password goes in on stdin, because run_logged logs arguments
+    # $1: Username
+    # $2: Password
+
+    # The password goes in on stdin, because run_logged logs arguments
     if is_freebsd; then
         printf '%s\n' "$2" | run_logged pw usermod "$1" -h 0
     else
@@ -224,6 +239,8 @@ set_password() {
 }
 
 log_credentials() {
+    # $1: Message
+
     message="$1"
     console_log "CREDENTIALS" "$message"
 }
@@ -286,7 +303,9 @@ print_log_file_details() {
 }
 
 manage_service() {
-    # $1: service, $2: start, stop, restart, enable or disable
+    # $1: Service name
+    # $2: Action: start, stop, restart, enable or disable
+
     if command -v systemctl >/dev/null 2>&1; then
         run_logged systemctl "$2" "$1"
     else
@@ -421,6 +440,9 @@ supports_pq_user_key() {
 }
 
 generate_ssh_key_pair() {
+    # $1: Key type for ssh-keygen -t
+    # $2: Path of the private key file
+
     key_type="$1"
     key_file="$2"
 
@@ -651,6 +673,8 @@ apt_get_update() {
 }
 
 run_zypper() {
+    # $@: zypper command and its arguments
+
     # zypper exits 102 when a reboot is needed and 103 when zypper must be restarted
     run_logged zypper --non-interactive "$@"
     case $? in
@@ -946,6 +970,8 @@ revert_fail2ban_jail_file() {
 }
 
 is_ip_address() {
+    # $1: Text to check
+
     # Keeps error pages and messages out of ignoreip; does not check ranges
     case "$1" in
     "" | *[!0-9a-fA-F:.]*) return 1 ;;
@@ -971,6 +997,8 @@ get_ip() {
 }
 
 fail2ban_jail_settings() {
+    # $1: Path of jail.local
+
     JAIL_LOCAL=$1
 
     backup_file "$JAIL_LOCAL" || return 1
@@ -1202,6 +1230,8 @@ on_exit() {
 }
 
 on_signal() {
+    # $1: Exit code
+
     delete_private_keys_on_early_stop
     exit "$1"
 }
@@ -1242,6 +1272,8 @@ print_credentials_and_clean_up() {
 }
 
 main() {
+    # $@: Script arguments
+
     trap on_exit EXIT
     trap 'on_signal 129' HUP
     trap 'on_signal 130' INT
