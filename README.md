@@ -14,16 +14,13 @@ It is intended to be executed **interactively** as `root`.
 
 - Options:
     - `-r`: Reset root password
-    - `-u USERNAME`: Create a new user with sudo privileges
+    - `-u USERNAME`: Create a new user with sudo privileges (required)
     - `-h`: Display help message
 
 ```sh
 curl -L -o harden.sh https://sot.li/hardensh
 cat harden.sh          # review content
 chmod +x harden.sh
-
-# Harden server: SSH hardening, Fail2ban, Firewalld/pf
-./harden.sh
 
 # Create new privileged (sudo) user & harden server
 ./harden.sh -u jay

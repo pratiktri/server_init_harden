@@ -23,7 +23,7 @@ SYNOPSIS
 DESCRIPTION
     Following security hardening operations are performed:
         - Reset root password (optional)
-        - New user with privileged access (optional)
+        - New user with privileged access
         - Generate OpenSSH keys for the new user
         - SSH Hardening (disables root login & password auth)
         - Sets up Firewalld/pf firewall rules
@@ -36,14 +36,11 @@ DESCRIPTION
     All operations are logged to: /var/log/{SCRIPT_NAME}_TIMESTAMP.log
 
 OPTIONS
-    -u USERNAME Create new user with privileged (sudo) access
+    -u USERNAME Create new user with privileged (sudo) access (required)
     -r          Reset root password to a secure random value
     -h          Display this help message
 
 EXAMPLES
-    # Harden server (SSH, Fail2ban, Firewalld/pf)
-    $0
-
     # Create new privileged (sudo) user & harden server
     $0 -u jay
 
