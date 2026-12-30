@@ -1184,14 +1184,12 @@ fail2ban_freebsd_pf_conf() {
         file_log "INFO" "Backed up existing configuration to $PF_F2B_BACKUP_FILE"
     fi
 
-    # Add fail2ban table to PF configuration
-    if ! grep -q 'table <f2b>' "$PF_CONF_FILE" 2>/dev/null; then
+    # Add fail2ban anchor to PF configuration
+    if ! grep -Fq 'anchor "f2b/*"' "$PF_CONF_FILE" 2>/dev/null; then
         cat <<EOF >>"$PF_CONF_FILE"
 
-# Fail2ban table and anchor
-table <f2b> persist
+# Fail2ban anchor: its tables and block rules live inside the anchor
 anchor "f2b/*"
-block drop in quick from <f2b> to any
 EOF
     fi
 
