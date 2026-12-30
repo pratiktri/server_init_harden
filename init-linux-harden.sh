@@ -1124,40 +1124,30 @@ revert_fail2ban_jail_file() {
     fi
 }
 
+is_ip_address() {
+    # Keeps error pages and messages out of ignoreip; does not check ranges
+    case "$1" in
+    "" | *[!0-9a-fA-F:.]*) return 1 ;;
+    *:*:* | [0-9]*.[0-9]*.[0-9]*.[0-9]*) return 0 ;;
+    *) return 1 ;;
+    esac
+}
+
 get_ip() {
-    # Try IPv4 first
-    # First attempt: ifconfig.io
-    PUBLIC_IP=$(curl -4s --connect-timeout 5 https://ifconfig.io 2>/dev/null)
+    PUBLIC_IP=""
 
-    # Second attempt: icanhazip.com
-    if [ -z "$PUBLIC_IP" ]; then
-        PUBLIC_IP=$(curl -4s --connect-timeout 5 https://icanhazip.com 2>/dev/null)
-    fi
+    for ip_version in 4 6; do
+        for url in https://ifconfig.io https://icanhazip.com https://ipecho.net/plain; do
+            reply=$(curl -"$ip_version" -fsS --max-time 10 "$url" 2>/dev/null)
+            if is_ip_address "$reply"; then
+                PUBLIC_IP="$reply"
+                return 0
+            fi
+        done
+    done
 
-    # Third attempt: ipecho.net
-    if [ -z "$PUBLIC_IP" ]; then
-        PUBLIC_IP=$(curl -4s --connect-timeout 5 https://ipecho.net/plain 2>/dev/null)
-    fi
-
-    # If no IPv4, try IPv6
-    if [ -z "$PUBLIC_IP" ]; then
-        # Try IPv6 with ifconfig.io
-        PUBLIC_IP=$(curl -6s --connect-timeout 5 https://ifconfig.io 2>/dev/null)
-
-        # Try IPv6 with icanhazip.com
-        if [ -z "$PUBLIC_IP" ]; then
-            PUBLIC_IP=$(curl -6s --connect-timeout 5 https://icanhazip.com 2>/dev/null)
-        fi
-
-        # Try IPv6 with ipecho.net
-        if [ -z "$PUBLIC_IP" ]; then
-            PUBLIC_IP=$(curl -6s --connect-timeout 5 https://ipecho.net/plain 2>/dev/null)
-        fi
-    fi
-
-    if [ -z "$PUBLIC_IP" ]; then
-        file_log "ERROR" "Could not get servers public ip address"
-    fi
+    console_log "WARNING" "Could not get the server's public IP address; ignoreip will hold only localhost"
+    file_log "WARNING" "Could not get the server's public IP address; ignoreip will hold only localhost"
 }
 
 fail2ban_jail_settings() {
