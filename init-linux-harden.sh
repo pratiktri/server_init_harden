@@ -494,30 +494,94 @@ generate_ssh_key() {
     fi
 }
 
+sshd_config_includes_hardening_first() {
+    awk -v target="$SSHD_CONFIG_FILE" '
+        BEGIN {
+            folder = target
+            sub(/\/[^\/]*$/, "", folder)
+            base = folder
+            sub(/\/[^\/]*$/, "", base)
+            base = base "/"
+        }
+        /^[[:space:]]*(#|$)/ { next }
+        {
+            active = 1
+            line = $0
+            sub(/^[[:space:]]+/, "", line)
+            sub(/[[:space:]]+$/, "", line)
+            if (tolower(line) !~ /^include([[:space:]]*=|[[:space:]]+)/) exit 1
+            sub(/^[^[:space:]=]+[[:space:]]*=?[[:space:]]*/, "", line)
+            gsub(/"/, "", line)
+            n = split(line, paths, /[[:space:]]+/)
+            for (i = 1; i <= n; i++) {
+                path = paths[i]
+                if (substr(path, 1, 1) != "/") path = base path
+                if (path == folder "/*.conf" || path == target) found = 1
+            }
+            exit found ? 0 : 1
+        }
+        END { if (!active) exit 1 }
+    ' "$SSHD_MAIN_CONFIG"
+}
+
+verify_ssh_hardening() {
+    output=$(sshd -T -C user="$USERNAME",host=localhost,addr=127.0.0.1 2>&1)
+    command_status=$?
+    file_log "INFO" "$output"
+
+    if [ $command_status -ne 0 ]; then
+        console_log "ERROR" "Failed to check effective SSH configuration"
+        file_log "ERROR" "Failed to check effective SSH configuration"
+        return 1
+    fi
+
+    while read -r keyword expected; do
+        actual=$(printf '%s\n' "$output" | awk -v keyword="$keyword" '
+            tolower($1) == tolower(keyword) {
+                sub(/^[^[:space:]]+[[:space:]]*/, "")
+                print
+                exit
+            }')
+        if [ "$actual" != "$expected" ]; then
+            console_log "ERROR" "SSH setting [ $keyword ] is [ $actual ], expected [ $expected ]"
+            file_log "ERROR" "SSH setting [ $keyword ] is [ $actual ], expected [ $expected ]"
+            return 1
+        fi
+    done <<EOF
+PermitRootLogin no
+PasswordAuthentication no
+PubkeyAuthentication yes
+AuthorizedKeysFile .ssh/authorized_keys
+MaxAuthTries 5
+EOF
+}
+
 harden_ssh_config() {
     console_log "INFO" "Configuring SSH hardening settings..."
     file_log "INFO" "Starting SSH configuration hardening..."
 
-    SSHD_CONFIG_FILE="/etc/ssh/sshd_config.d/99-hardening.conf"
-    SSHD_CONFIG_DIR="$(dirname $SSHD_CONFIG_FILE)"
+    SSHD_CONFIG_FILE="/etc/ssh/sshd_config.d/00-hardening.conf"
+    SSHD_CONFIG_DIR="$(dirname "$SSHD_CONFIG_FILE")"
+    SSHD_MAIN_CONFIG="/etc/ssh/sshd_config"
+    SSH_CONFIG_BACKUP_FILE=""
+    SSHD_CONFIG_BACKUP_FILE=""
 
     if [ ! -d "$SSHD_CONFIG_DIR" ]; then
         mkdir -p "$SSHD_CONFIG_DIR" >/dev/null 2>&1
-        grep -qF -- "Include $SSHD_CONFIG_DIR/*.conf" /etc/ssh/sshd_config || echo "Include $SSHD_CONFIG_DIR/*.conf" >>/etc/ssh/sshd_config
     fi
 
     if [ -f "$SSHD_CONFIG_FILE" ]; then
         # Create backup with timestamps
         SSH_CONFIG_BACKUP_FILE="${SSHD_CONFIG_FILE}.bak.${TIMESTAMP}"
-        output=$(cp "$SSHD_CONFIG_FILE" "$SSH_CONFIG_BACKUP_FILE" 2>&1)
-
-        if [ -n "$output" ]; then
-            file_log "INFO" "cp command output: $output"
+        if ! output=$(cp -p "$SSHD_CONFIG_FILE" "$SSH_CONFIG_BACKUP_FILE" 2>&1); then
+            console_log "ERROR" "Failed to back up [ $SSHD_CONFIG_FILE ]"
+            file_log "ERROR" "Failed to back up [ $SSHD_CONFIG_FILE ]: $output"
+            return 1
         fi
         file_log "INFO" "Created backup of sshd_config at: $SSH_CONFIG_BACKUP_FILE"
     fi
 
-    cat >>$SSHD_CONFIG_FILE <<EOF
+    cat >"$SSHD_CONFIG_FILE" <<EOF
 PermitRootLogin no
 PasswordAuthentication no
 PubkeyAuthentication yes
@@ -525,13 +589,41 @@ AuthorizedKeysFile .ssh/authorized_keys
 MaxAuthTries 5
 EOF
 
-    # Test configuration syntax
-    output=$(sshd -T 2>&1)
-    command_status=$?
-    file_log "INFO" "$output"
+    if [ -f "$SSHD_MAIN_CONFIG" ] && ! sshd_config_includes_hardening_first; then
+        SSHD_CONFIG_BACKUP_FILE="${SSHD_MAIN_CONFIG}.bak.${TIMESTAMP}"
+        if ! output=$(cp -p "$SSHD_MAIN_CONFIG" "$SSHD_CONFIG_BACKUP_FILE" 2>&1); then
+            console_log "ERROR" "Failed to back up [ $SSHD_MAIN_CONFIG ]"
+            file_log "ERROR" "Failed to back up [ $SSHD_MAIN_CONFIG ]: $output"
+            # Never restore from a partial backup
+            rm -f "$SSHD_CONFIG_BACKUP_FILE"
+            SSHD_CONFIG_BACKUP_FILE=""
+            revert_ssh_config_changes
+            return 1
+        fi
+        file_log "INFO" "Created backup of sshd_config at: $SSHD_CONFIG_BACKUP_FILE"
+
+        sshd_config_tmp="${SSHD_MAIN_CONFIG}.tmp.${TIMESTAMP}"
+        if { printf 'Include %s\n' "$SSHD_CONFIG_FILE"; cat "$SSHD_MAIN_CONFIG"; } >"$sshd_config_tmp" &&
+            cat "$sshd_config_tmp" >"$SSHD_MAIN_CONFIG"; then
+            rm -f "$sshd_config_tmp"
+            console_log "INFO" "Added Include for [ $SSHD_CONFIG_FILE ] to the top of $SSHD_MAIN_CONFIG"
+            file_log "INFO" "Added Include for [ $SSHD_CONFIG_FILE ] to the top of $SSHD_MAIN_CONFIG"
+        else
+            rm -f "$sshd_config_tmp"
+            console_log "ERROR" "Failed to add Include to [ $SSHD_MAIN_CONFIG ]"
+            file_log "ERROR" "Failed to add Include to [ $SSHD_MAIN_CONFIG ]"
+            revert_ssh_config_changes
+            return 1
+        fi
+    fi
+
+    if ! verify_ssh_hardening; then
+        revert_ssh_config_changes
+        return 1
+    fi
 
     # Restart SSH service
-    if [ $command_status -eq 0 ] && { manage_service sshd restart || manage_service ssh restart; }; then
+    if manage_service sshd restart || manage_service ssh restart; then
         console_log "SUCCESS" "SSH configuration hardening completed"
         file_log "SUCCESS" "SSH configuration hardening completed"
     else
@@ -545,27 +637,46 @@ EOF
 revert_ssh_config_changes() {
     # Revert backup and try restarting again
     console_log "INFO" "Reverting to SSH configuration..."
-    file_log "INFO" "Reverting to SSH configuration from: $SSH_CONFIG_BACKUP_FILE"
+    file_log "INFO" "Reverting to SSH configuration..."
 
-    if [ -f "$SSH_CONFIG_BACKUP_FILE" ]; then
+    sshd_dropin_file="${SSHD_CONFIG_FILE:-/etc/ssh/sshd_config.d/00-hardening.conf}"
+    sshd_main_config="${SSHD_MAIN_CONFIG:-/etc/ssh/sshd_config}"
+
+    if [ -n "${SSH_CONFIG_BACKUP_FILE:-}" ]; then
         console_log "INFO" "Reverting SSH config using [ $SSH_CONFIG_BACKUP_FILE ]..."
         file_log "INFO" "Reverting SSH config using [ $SSH_CONFIG_BACKUP_FILE ]..."
 
-        if cp "$SSH_CONFIG_BACKUP_FILE" "$SSHD_CONFIG_FILE" >/dev/null 2>&1; then
+        if [ -f "$SSH_CONFIG_BACKUP_FILE" ] && cp -p "$SSH_CONFIG_BACKUP_FILE" "$sshd_dropin_file" >/dev/null 2>&1; then
+            rm -f "$SSH_CONFIG_BACKUP_FILE"
             console_log "INFO" "Restored SSH config to original version"
             file_log "INFO" "Restored SSH config to original version"
         else
             console_log "ERROR" "Failed to restore SSH config"
-            file_log "INFO" "Failed to restore SSH config"
+            file_log "ERROR" "Failed to restore SSH config"
             return 1
         fi
     else
         # If no backup exists -> we created new SSH config file; delete it to revert
         console_log "INFO" "Removing SSH config..."
         file_log "INFO" "Removing SSH config..."
-        rm -f "$SSHD_CONFIG_FILE"
+        rm -f "$sshd_dropin_file"
         console_log "INFO" "Removed SSH config file"
         file_log "INFO" "Removed SSH config file"
+    fi
+
+    if [ -n "${SSHD_CONFIG_BACKUP_FILE:-}" ]; then
+        console_log "INFO" "Reverting sshd_config using [ $SSHD_CONFIG_BACKUP_FILE ]..."
+        file_log "INFO" "Reverting sshd_config using [ $SSHD_CONFIG_BACKUP_FILE ]..."
+
+        if [ -f "$SSHD_CONFIG_BACKUP_FILE" ] && cp -p "$SSHD_CONFIG_BACKUP_FILE" "$sshd_main_config" >/dev/null 2>&1; then
+            rm -f "$SSHD_CONFIG_BACKUP_FILE"
+            console_log "INFO" "Restored sshd_config to original version"
+            file_log "INFO" "Restored sshd_config to original version"
+        else
+            console_log "ERROR" "Failed to restore sshd_config"
+            file_log "ERROR" "Failed to restore sshd_config"
+            return 1
+        fi
     fi
 
     # Try restarting SSH with original config
