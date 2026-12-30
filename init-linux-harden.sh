@@ -433,6 +433,7 @@ user_privileged_access() {
 
 supports_pq_user_key() {
     pq_key_algo="ssh-mldsa44-ed25519"
+
     # Exact match, because 10.4 and 10.5 have an incompatible @openssh.com variant
     ssh -Q key 2>/dev/null | grep -qx "$pq_key_algo" || return 1
     # shellcheck disable=SC2020
@@ -467,7 +468,6 @@ generate_ssh_key_pair() {
 }
 
 lock_authorized_keys() {
-    # FreeBSD: chflags, Linux: chattr
     if is_freebsd; then
         lock_command="chflags schg"
         unlock_command="chflags noschg"
@@ -504,13 +504,11 @@ generate_ssh_key() {
     fi
     file_log "INFO" "Created [ $SSH_DIR ]"
 
-    # Generate passphrase
     SSH_KEY_PASSPHRASE=$(generate_password)
 
     SSH_KEY_FILE="$SSH_DIR/id_${USERNAME}_ed25519"
     AUTHORIZED_KEYS="$SSH_DIR/authorized_keys"
 
-    # Generate the SSH key
     if ! generate_ssh_key_pair ed25519 "$SSH_KEY_FILE"; then
         return 1
     fi
@@ -578,6 +576,7 @@ harden_ssh_config() {
 
     printf '%s\n' "$SSHD_SETTINGS" >"$SSHD_CONFIG_FILE"
 
+    # Include our settings at the top of sshd_config, because sshd uses the first value it finds
     if [ -f "$SSHD_MAIN_CONFIG" ] && ! sshd_config_includes_hardening_first; then
         if ! backup_file "$SSHD_MAIN_CONFIG"; then
             revert_ssh_config_changes
@@ -613,7 +612,6 @@ harden_ssh_config() {
 }
 
 revert_ssh_config_changes() {
-    # Revert backup and try restarting again
     log "INFO" "Reverting SSH configuration..."
 
     revert_status=0
@@ -695,6 +693,7 @@ install_packages() {
         # Don't let timezone setting stop installation: make UTC server's timezone
         ln -fs /usr/share/zoneinfo/UTC /etc/localtime >/dev/null 2>&1
         log "WARNING" "Set the server timezone to UTC, so no package asks for it"
+
         file_log "INFO" "Installing $common_packages $linux_only_packages using apt..."
         apt_get_update
         command_status=$?
@@ -787,7 +786,7 @@ configure_firewall_linux() {
         run_logged firewall-cmd --permanent --add-service="$service"
     done
 
-    # Drop what the image opened: only ssh, http, https and dhcpv6-client stay
+    # Drop what was open by default: only ssh, http, https and dhcpv6-client stay
     services=$(firewall-cmd --permanent --list-services 2>&1)
     file_log "INFO" "Permanent services before cleanup: $services"
     removed_services=""
@@ -994,7 +993,7 @@ get_ip() {
         done
     done
 
-    log "WARNING" "Failed to get the public IP address, so fail2ban does not exempt it from bans"
+    log "WARNING" "Failed to get the public IP address, so fail2ban does not exempt server IP from bans"
 }
 
 fail2ban_jail_settings() {
