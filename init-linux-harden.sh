@@ -149,6 +149,44 @@ run_logged() {
     return $run_status
 }
 
+backup_file() {
+    # $1: file, $2 (optional): extra word in the backup name
+    # Sets: BACKUP_FILE, empty when there was no file to back up
+    BACKUP_FILE=""
+    if [ ! -f "$1" ]; then
+        return 0
+    fi
+    new_backup="$1.${2:+$2.}bak.$TIMESTAMP"
+    if ! run_logged cp -p "$1" "$new_backup"; then
+        rm -f "$new_backup" # Never restore from a partial backup
+        log "ERROR" "Failed to back up [ $1 ]"
+        return 1
+    fi
+    file_log "INFO" "Backed up [ $1 ] to [ $new_backup ]"
+    BACKUP_FILE="$new_backup"
+}
+
+restore_file() {
+    # $1: file, $2: its backup. An empty $2: this script created $1, so remove it
+    if [ -n "$2" ]; then
+        restore_message="Restored [ $1 ]"
+        restore_failure="Failed to restore [ $1 ]"
+        run_logged cp -p "$2" "$1"
+    else
+        restore_message="Removed [ $1 ]"
+        restore_failure="Failed to remove [ $1 ]"
+        run_logged rm -f "$1"
+    fi
+    restore_status=$?
+
+    if [ $restore_status -eq 0 ]; then
+        log "INFO" "$restore_message"
+    else
+        log "ERROR" "$restore_failure"
+    fi
+    return $restore_status
+}
+
 set_password() {
     # $1: user, $2: password. The password goes in on stdin, because run_logged logs arguments
     if command -v pw >/dev/null 2>&1; then # FreeBSD
@@ -601,15 +639,8 @@ harden_ssh_config() {
         mkdir -p "$sshd_config_dir" >/dev/null 2>&1
     fi
 
-    if [ -f "$SSHD_CONFIG_FILE" ]; then
-        # Create backup with timestamps
-        SSH_CONFIG_BACKUP_FILE="${SSHD_CONFIG_FILE}.bak.${TIMESTAMP}"
-        if ! run_logged cp -p "$SSHD_CONFIG_FILE" "$SSH_CONFIG_BACKUP_FILE"; then
-            log "ERROR" "Failed to back up [ $SSHD_CONFIG_FILE ]"
-            return 1
-        fi
-        file_log "INFO" "Backed up [ $SSHD_CONFIG_FILE ] to [ $SSH_CONFIG_BACKUP_FILE ]"
-    fi
+    backup_file "$SSHD_CONFIG_FILE" || return 1
+    SSH_CONFIG_BACKUP_FILE="$BACKUP_FILE"
 
     cat >"$SSHD_CONFIG_FILE" <<EOF
 PermitRootLogin no
@@ -621,16 +652,11 @@ KbdInteractiveAuthentication no
 EOF
 
     if [ -f "$SSHD_MAIN_CONFIG" ] && ! sshd_config_includes_hardening_first; then
-        SSHD_CONFIG_BACKUP_FILE="${SSHD_MAIN_CONFIG}.bak.${TIMESTAMP}"
-        if ! run_logged cp -p "$SSHD_MAIN_CONFIG" "$SSHD_CONFIG_BACKUP_FILE"; then
-            log "ERROR" "Failed to back up [ $SSHD_MAIN_CONFIG ]"
-            # Never restore from a partial backup
-            rm -f "$SSHD_CONFIG_BACKUP_FILE"
-            SSHD_CONFIG_BACKUP_FILE=""
+        if ! backup_file "$SSHD_MAIN_CONFIG"; then
             revert_ssh_config_changes
             return 1
         fi
-        file_log "INFO" "Backed up [ $SSHD_MAIN_CONFIG ] to [ $SSHD_CONFIG_BACKUP_FILE ]"
+        SSHD_CONFIG_BACKUP_FILE="$BACKUP_FILE"
 
         sshd_config_tmp="${SSHD_MAIN_CONFIG}.tmp.${TIMESTAMP}"
         if {
@@ -669,30 +695,16 @@ revert_ssh_config_changes() {
 
     revert_status=0
 
-    if [ -n "${SSH_CONFIG_BACKUP_FILE:-}" ]; then
-        if [ -f "$SSH_CONFIG_BACKUP_FILE" ] && cp -p "$SSH_CONFIG_BACKUP_FILE" "$SSHD_CONFIG_FILE" >/dev/null 2>&1; then
-            rm -f "$SSH_CONFIG_BACKUP_FILE"
-            log "INFO" "Restored [ $SSHD_CONFIG_FILE ]"
-        else
-            log "ERROR" "Failed to restore [ $SSHD_CONFIG_FILE ]"
-            revert_status=1
-        fi
+    if restore_file "$SSHD_CONFIG_FILE" "$SSH_CONFIG_BACKUP_FILE"; then
+        [ -n "$SSH_CONFIG_BACKUP_FILE" ] && rm -f "$SSH_CONFIG_BACKUP_FILE"
     else
-        # If no backup exists -> we created new SSH config file; delete it to revert
-        if rm -f "$SSHD_CONFIG_FILE"; then
-            log "INFO" "Removed [ $SSHD_CONFIG_FILE ]"
-        else
-            log "ERROR" "Failed to remove [ $SSHD_CONFIG_FILE ]"
-            revert_status=1
-        fi
+        revert_status=1
     fi
 
-    if [ -n "${SSHD_CONFIG_BACKUP_FILE:-}" ]; then
-        if [ -f "$SSHD_CONFIG_BACKUP_FILE" ] && cp -p "$SSHD_CONFIG_BACKUP_FILE" "$SSHD_MAIN_CONFIG" >/dev/null 2>&1; then
+    if [ -n "$SSHD_CONFIG_BACKUP_FILE" ]; then
+        if restore_file "$SSHD_MAIN_CONFIG" "$SSHD_CONFIG_BACKUP_FILE"; then
             rm -f "$SSHD_CONFIG_BACKUP_FILE"
-            log "INFO" "Restored [ $SSHD_MAIN_CONFIG ]"
         else
-            log "ERROR" "Failed to restore [ $SSHD_MAIN_CONFIG ]"
             revert_status=1
         fi
     fi
@@ -915,17 +927,10 @@ configure_firewall_linux() {
 }
 
 configure_firewall_freebsd() {
-    pf_conf_backup_file=""
+    backup_file "$PF_CONF_FILE" || return 1
+    pf_conf_backup_file="$BACKUP_FILE"
 
-    # Create backup with timestamps
-    if [ -f "$PF_CONF_FILE" ]; then
-        pf_conf_backup_file="${PF_CONF_FILE}.bak.${TIMESTAMP}"
-        run_logged mv "$PF_CONF_FILE" "$pf_conf_backup_file"
-        file_log "INFO" "Backed up [ $PF_CONF_FILE ] to [ $pf_conf_backup_file ]"
-    fi
-
-    touch "$PF_CONF_FILE"
-    cat >>"$PF_CONF_FILE" <<EOF
+    cat >"$PF_CONF_FILE" <<EOF
 # Network Hygiene: Normalize network packets
 scrub in all
 
@@ -995,11 +1000,7 @@ EOF
         log "INFO" "Reverting pf configuration"
 
         if [ -n "$pf_conf_backup_file" ]; then
-            if cp "$pf_conf_backup_file" "$PF_CONF_FILE" >/dev/null 2>&1; then
-                log "INFO" "Restored [ $PF_CONF_FILE ]"
-            else
-                log "ERROR" "Failed to restore [ $PF_CONF_FILE ]"
-            fi
+            restore_file "$PF_CONF_FILE" "$pf_conf_backup_file"
 
             # Load original PF config
             if pfctl -vvnf "$PF_CONF_FILE" >/dev/null 2>&1 && pfctl -f "$PF_CONF_FILE" >/dev/null 2>&1; then
@@ -1051,17 +1052,8 @@ configure_firewall() {
 revert_fail2ban_jail_file() {
     log "INFO" "Reverting fail2ban configuration"
 
-    if [ -f "$JAIL_LOCAL_BACKUP" ]; then
-        if cp "$JAIL_LOCAL_BACKUP" "$JAIL_LOCAL" >/dev/null 2>&1; then
-            log "INFO" "Restored [ $JAIL_LOCAL ]"
-        else
-            log "ERROR" "Failed to restore [ $JAIL_LOCAL ]"
-            return 1
-        fi
-    else
-        # If no backup exists -> we created new jail.local file; delete it to revert
-        rm -f "$JAIL_LOCAL"
-        log "INFO" "Removed [ $JAIL_LOCAL ]"
+    if ! restore_file "$JAIL_LOCAL" "$JAIL_LOCAL_BACKUP"; then
+        return 1
     fi
 
     # Try restarting fail2ban with original configuration
@@ -1101,18 +1093,9 @@ get_ip() {
 
 fail2ban_jail_settings() {
     JAIL_LOCAL=$1
-    JAIL_LOCAL_BACKUP=""
 
-    # Backup jail.local if it exists
-    if [ -f "$JAIL_LOCAL" ]; then
-        JAIL_LOCAL_BACKUP="${JAIL_LOCAL}.bak.${TIMESTAMP}"
-        if ! run_logged cp "$JAIL_LOCAL" "$JAIL_LOCAL_BACKUP"; then
-            log "ERROR" "Failed to back up [ $JAIL_LOCAL ]"
-            JAIL_LOCAL_BACKUP=""
-            return 1
-        fi
-        file_log "INFO" "Backed up [ $JAIL_LOCAL ] to [ $JAIL_LOCAL_BACKUP ]"
-    fi
+    backup_file "$JAIL_LOCAL" || return 1
+    JAIL_LOCAL_BACKUP="$BACKUP_FILE"
 
     # Get server's public IP
     file_log "INFO" "Getting the public IP address"
@@ -1253,17 +1236,8 @@ EOF
 }
 
 fail2ban_freebsd_pf_conf() {
-    pf_f2b_backup_file=""
-
-    # Backup the pf configuration file
-    if [ -f "$PF_CONF_FILE" ]; then
-        pf_f2b_backup_file="${PF_CONF_FILE}.f2b.bak.${TIMESTAMP}"
-        if ! run_logged cp "$PF_CONF_FILE" "$pf_f2b_backup_file"; then
-            log "ERROR" "Failed to back up [ $PF_CONF_FILE ]"
-            return 1
-        fi
-        file_log "INFO" "Backed up [ $PF_CONF_FILE ] to [ $pf_f2b_backup_file ]"
-    fi
+    backup_file "$PF_CONF_FILE" f2b || return 1
+    pf_f2b_backup_file="$BACKUP_FILE"
 
     # Add fail2ban anchor to PF configuration
     if ! grep -Fq 'anchor "f2b/*"' "$PF_CONF_FILE" 2>/dev/null; then
@@ -1282,10 +1256,7 @@ EOF
     if [ $command_status -ne 0 ]; then
         log "ERROR" "Failed to load [ $PF_CONF_FILE ] with the fail2ban anchor"
 
-        if [ -n "$pf_f2b_backup_file" ] && cp "$pf_f2b_backup_file" "$PF_CONF_FILE" >/dev/null 2>&1; then
-            log "INFO" "Restored [ $PF_CONF_FILE ] without the fail2ban anchor"
-        else
-            log "ERROR" "Failed to restore [ $PF_CONF_FILE ]"
+        if ! restore_file "$PF_CONF_FILE" "$pf_f2b_backup_file"; then
             return 1
         fi
 
