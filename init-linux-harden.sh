@@ -807,7 +807,11 @@ configure_firewall_linux() {
     fi
 
     # Enable Firewalld
-    output=$(systemctl enable firewalld 2>&1 && systemctl start --now firewalld)
+    if ! output=$(systemctl enable --now firewalld 2>&1); then
+        console_log "ERROR" "Failed to enable and start firewalld"
+        file_log "ERROR" "Failed to enable and start firewalld: $output"
+        return 1
+    fi
     file_log "INFO" "Enable firewalld: $output"
 
     output=$(firewall-cmd --permanent --add-service=ssh 2>&1)
