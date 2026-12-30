@@ -1278,6 +1278,22 @@ EOF
 
     file_log "INFO" "Jails added to $JAIL_LOCAL"
 
+    # fail2ban resolves log paths when it starts, so the recidive jail watches the
+    # real file only if it exists by then
+    if [ ! -f /var/log/fail2ban.log ]; then
+        if touch /var/log/fail2ban.log && chmod 640 /var/log/fail2ban.log; then
+            # A file created by root gets the wrong label on SELinux systems
+            if command -v restorecon >/dev/null 2>&1; then
+                output=$(restorecon /var/log/fail2ban.log 2>&1)
+                file_log "INFO" "restorecon /var/log/fail2ban.log: $output"
+            fi
+            file_log "INFO" "Created /var/log/fail2ban.log"
+        else
+            console_log "WARNING" "Could not create [/var/log/fail2ban.log]"
+            file_log "WARNING" "Could not create [/var/log/fail2ban.log]"
+        fi
+    fi
+
     output=$(fail2ban-client -t 2>&1 && manage_service fail2ban enable && manage_service fail2ban restart)
     command_status=$?
 

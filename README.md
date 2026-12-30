@@ -62,6 +62,9 @@ chmod +x harden.sh
 
     # Manually un-ban an IP
     sudo fail2ban-client set sshd unbanip 192.0.2.1
+
+    # Restart fail2ban after installing nginx or haproxy, so their jails read the real log files
+    sudo systemctl restart fail2ban
     ```
 
 - FreeBSD:
@@ -87,6 +90,9 @@ chmod +x harden.sh
 
     # Manually un-ban an IP
     sudo fail2ban-client set sshd unbanip 192.0.2.1
+
+    # Restart fail2ban after installing nginx or haproxy, so their jails read the real log files
+    sudo service fail2ban restart
     ```
 
 ## Status
