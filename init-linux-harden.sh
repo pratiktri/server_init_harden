@@ -58,21 +58,23 @@ parse_and_validate_args() {
     while [ "$#" -gt 0 ]; do
         case "$1" in
         -u | --username)
+            # Validate username format
+            case "$2" in
+            "" | [!a-zA-Z]* | *[!a-zA-Z0-9_-]*)
+                console_log "ERROR" "Invalid username"
+                file_log "ERROR" "Invalid username. Must start with a letter and contain alphanumeric characters, hyphens, underscores."
+                exit 1
+                ;;
+            esac
+
             # Check if username already exists
             if id -u "$2" >/dev/null 2>&1; then
                 console_log "ERROR" "User $2 already exists"
                 exit 1
             fi
 
-            # Validate username format
-            if [ -n "$2" ] && echo "$2" | grep -qE '^[a-zA-Z][a-zA-Z0-9_-]*$'; then
-                USERNAME="$2"
-                shift 2
-            else
-                console_log "ERROR" "Invalid username"
-                file_log "ERROR" "Invalid username. Must start with a letter and contain alphanumeric characters, hyphens, underscores."
-                exit 1
-            fi
+            USERNAME="$2"
+            shift 2
             ;;
         -r | --reset-root)
             RESET_ROOT=true
@@ -446,7 +448,7 @@ generate_ssh_key() {
     user_group=$(id -gn "$USERNAME")
 
     # Create .ssh directory & set proper permissions
-    home_dir=$(eval echo "~$USERNAME")
+    home_dir=$(getent passwd "$USERNAME" | cut -d: -f6)
     ssh_dir="$home_dir/.ssh"
     if [ ! -d "$home_dir" ]; then
         console_log "ERROR" "Home directory not found for [ $USERNAME ]"
