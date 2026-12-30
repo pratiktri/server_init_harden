@@ -1105,15 +1105,14 @@ EOF
 
     file_log "INFO" "Jails added to $JAIL_LOCAL"
 
-    output=$(fail2ban-client -t 2>&1 && manage_service fail2ban enable && manage_service fail2ban start)
+    output=$(fail2ban-client -t 2>&1 && manage_service fail2ban enable && manage_service fail2ban restart)
     command_status=$?
 
     file_log "INFO" "$output"
 
-    # Restart fail2ban
     if [ $command_status -ne 0 ]; then
-        console_log "ERROR" "Failed to start fail2ban service"
-        file_log "ERROR" "Failed to start fail2ban service"
+        console_log "ERROR" "Failed to restart fail2ban service"
+        file_log "ERROR" "Failed to restart fail2ban service"
 
         revert_fail2ban_jail_file
 
