@@ -349,7 +349,7 @@ user_privileged_access() {
             output=$(pw groupmod wheel -m "$USERNAME" 2>&1)
             command_status=$?
         else # Fedora, RHEL, SUSE, Arch
-            SUDOERS_DIR="/etc/sudoers.d/"
+            SUDOERS_DIR="/etc/sudoers.d"
             output=$(usermod -aG wheel "$USERNAME" 2>&1)
             command_status=$?
         fi
@@ -358,12 +358,16 @@ user_privileged_access() {
             mkdir -p "$SUDOERS_DIR" >/dev/null
         fi
 
-        if [ ! -f "$SUDOERS_DIR"/wheel ]; then
-            touch "$SUDOERS_DIR"/wheel >/dev/null
-        fi
-        if ! sudoers_output=$({ echo "%wheel ALL=(ALL) ALL" >"$SUDOERS_DIR"/wheel; } 2>&1); then
+        if ! sudoers_output=$({ echo "%wheel ALL=(ALL) ALL" >"$SUDOERS_DIR"/wheel && chmod 0440 "$SUDOERS_DIR"/wheel; } 2>&1); then
             command_status=1
             file_log "ERROR" "Failed to write [ $SUDOERS_DIR/wheel ]: $sudoers_output"
+        fi
+
+        if command -v visudo >/dev/null 2>&1 &&
+            ! sudoers_output=$(visudo -cf "$SUDOERS_DIR"/wheel 2>&1); then
+            rm -f "$SUDOERS_DIR"/wheel
+            command_status=1
+            file_log "ERROR" "Invalid sudoers file [ $SUDOERS_DIR/wheel ]: $sudoers_output"
         fi
     elif getent group sudo >/dev/null 2>&1; then # Debian, Ubuntu
         output=$(usermod -aG sudo "$USERNAME" 2>&1)
