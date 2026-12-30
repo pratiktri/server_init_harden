@@ -135,6 +135,10 @@ log_credentials() {
     console_log "CREDENTIALS" "$message"
 }
 
+generate_password() {
+    head -c 32 /dev/urandom | base64 | tr -dc "[:alnum:]" | head -c 15
+}
+
 print_operation_details() {
     echo "Following system hardening operations will be performed:"
 
@@ -245,7 +249,7 @@ reset_root_password() {
     console_log "INFO" "Resetting root password..."
     file_log "INFO" "Attempting to reset root password"
 
-    ROOT_PASSWORD=$(head -c 12 /dev/urandom | base64 | tr -dc "[:alnum:]" | head -c 15)
+    ROOT_PASSWORD=$(generate_password)
 
     if command -v pw >/dev/null 2>&1; then # FreeBSD
         output=$(printf '%s\n' "$ROOT_PASSWORD" | pw usermod root -h 0 2>&1)
@@ -303,7 +307,7 @@ create_user() {
     file_log "INFO" "Creating user [ $USERNAME ]"
 
     # Generate a 15-character random password
-    USER_PASSWORD=$(head -c 12 /dev/urandom | base64 | tr -dc "[:alnum:]" | head -c 15)
+    USER_PASSWORD=$(generate_password)
 
     if command -v pw >/dev/null 2>&1; then
         # FreeBSD
@@ -460,7 +464,7 @@ generate_ssh_key() {
     fi
 
     # Generate passphrase
-    SSH_KEY_PASSPHRASE=$(head -c 12 /dev/urandom | base64 | tr -dc "[:alnum:]" | head -c 15)
+    SSH_KEY_PASSPHRASE=$(generate_password)
 
     key_name="id_${USERNAME}_ed25519"
     SSH_KEY_FILE="$ssh_dir/$key_name"
