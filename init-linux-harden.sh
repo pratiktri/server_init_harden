@@ -1,11 +1,14 @@
 #!/bin/sh
-# Hardens a new server on first boot: user, SSH keys, sshd, firewall and fail2ban
+# Hardens a new server on first boot: user, SSH keys, sshd, firewall, fail2ban and automatic updates
 # Runs once as root and must stay POSIX sh: it is piped into dash and FreeBSD sh
 
 SSHD_CONFIG_DIR="/etc/ssh/sshd_config.d"
 SSHD_CONFIG_FILE="$SSHD_CONFIG_DIR/00-hardening.conf"
 SSHD_MAIN_CONFIG="/etc/ssh/sshd_config"
 PF_CONF_FILE="/etc/pf.conf"
+APT_AUTO_UPGRADES_FILE="/etc/apt/apt.conf.d/20auto-upgrades"
+DNF_AUTOMATIC_CONFIG="/etc/dnf/automatic.conf"
+OS_UPDATE_CONF="/etc/os-update.conf"
 
 # Written to SSHD_CONFIG_FILE, then compared with what sshd reports
 SSHD_SETTINGS="PermitRootLogin no
@@ -45,6 +48,7 @@ DESCRIPTION
         - SSH Hardening (disables root login & password auth)
         - Sets up Firewalld/pf firewall rules
         - Configures Fail2ban for intrusion prevention
+        - Configures automatic security updates where available, without automatic reboot
 
     Require root/sudo privileges
     Backs up and restores only the sshd, pf and fail2ban configuration
@@ -291,6 +295,7 @@ print_operation_details() {
     echo "    Software repository will be updated & required software will be installed"
     echo "    Firewalld/pf: Firewall will be configured to only allow SSH, HTTP, HTTPS traffic into the server"
     echo "    Fail2ban: Configured to automatically block repeat offender IPs"
+    echo "    Automatic security updates: Configured where available, without automatic reboot"
 }
 
 print_log_file_details() {
@@ -1199,6 +1204,82 @@ configure_fail2ban() {
     fi
 }
 
+configure_auto_updates() {
+    log "INFO" "Configuring automatic security updates..."
+
+    auto_updates_failure=""
+
+    case "$OS_FAMILY" in
+    debian)
+        # The apt package enables the timers, and unattended-upgrades never reboots by default
+        if ! run_logged env DEBIAN_FRONTEND=noninteractive apt-get install -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold -o DPkg::Lock::Timeout=300 --no-install-recommends unattended-upgrades; then
+            auto_updates_failure="Failed to install unattended-upgrades"
+        elif ! printf '%s\n' \
+            'APT::Periodic::Update-Package-Lists "1";' \
+            'APT::Periodic::Unattended-Upgrade "1";' >"$APT_AUTO_UPGRADES_FILE"; then
+            auto_updates_failure="Failed to write [ $APT_AUTO_UPGRADES_FILE ]"
+        fi
+        ;;
+    rhel | fedora)
+        if ! run_logged dnf install -y dnf-automatic; then
+            auto_updates_failure="Failed to install dnf-automatic"
+        else
+            upgrade_type=security
+            if [ "$OS_ID" = "centos" ]; then
+                # With security, dnf-automatic would install nothing
+                upgrade_type=default
+                log "INFO" "CentOS Stream publishes no security metadata, so automatic updates include all packages"
+            fi
+            # dnf 4 also tries to send mail without emit_via
+            if ! printf '%s\n' \
+                '[commands]' \
+                "upgrade_type = $upgrade_type" \
+                'apply_updates = yes' \
+                'reboot = never' \
+                '' \
+                '[emitters]' \
+                'emit_via = stdio' >"$DNF_AUTOMATIC_CONFIG"; then
+                auto_updates_failure="Failed to write [ $DNF_AUTOMATIC_CONFIG ]"
+            elif ! manage_service dnf-automatic.timer enable; then
+                auto_updates_failure="Failed to enable dnf-automatic.timer"
+            elif ! manage_service dnf-automatic.timer start; then
+                auto_updates_failure="Failed to start dnf-automatic.timer"
+            fi
+        fi
+        ;;
+    suse)
+        if [ "$OS_ID" != "opensuse-leap" ]; then
+            log "INFO" "Skipped automatic security updates: this openSUSE has no separate security updates, run zypper dup by hand"
+            return 0
+        fi
+        # Before the install: without this file os-update installs all updates and reboots
+        if ! printf '%s\n' \
+            'UPDATE_CMD=security' \
+            'REBOOT_CMD=none' >"$OS_UPDATE_CONF"; then
+            auto_updates_failure="Failed to write [ $OS_UPDATE_CONF ]"
+        elif ! run_zypper install -y os-update; then
+            auto_updates_failure="Failed to install os-update"
+        elif ! manage_service os-update.timer enable; then
+            auto_updates_failure="Failed to enable os-update.timer"
+        elif ! manage_service os-update.timer start; then
+            auto_updates_failure="Failed to start os-update.timer"
+        fi
+        ;;
+    freebsd)
+        log "INFO" "Skipped automatic security updates: run pkg upgrade by hand, and freebsd-update fetch install unless pkg manages the base system"
+        return 0
+        ;;
+    esac
+
+    if [ -n "$auto_updates_failure" ]; then
+        log "WARNING" "Failed to set up automatic security updates, install security updates by hand" "$auto_updates_failure"
+        return 0
+    fi
+
+    log "SUCCESS" "Configured automatic security updates"
+    return 0
+}
+
 delete_private_keys() {
     if [ -n "$SSH_KEY_FILE" ]; then
         rm -f "$SSH_KEY_FILE" "$SSH_KEY_FILE.pub"
@@ -1319,6 +1400,8 @@ main() {
         print_log_file_details
         return 1
     fi
+
+    configure_auto_updates
 
     duration=$(($(date +%s) - start_time))
     log "SUCCESS" "Finished in $((duration / 60))m $((duration % 60))s"

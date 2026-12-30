@@ -1,6 +1,6 @@
 # Linux and FreeBSD Server Hardener
 
-A POSIX shell script that secures a new Linux or FreeBSD server in one run: sudo user, SSH keys, key-only SSH login, firewall and fail2ban.
+A POSIX shell script that secures a new Linux or FreeBSD server in one run: sudo user, SSH keys, key-only SSH login, firewall, fail2ban and automatic security updates.
 
 It is meant for a freshly created VPS or server, and runs **interactively** as `root`.
 It needs only the shell and tools that come with the OS, and installs the rest.
@@ -31,6 +31,7 @@ fetch -qo - https://sot.li/hardensh | sh -s -- -r -u jay
 | Packages | Installed packages upgraded (Linux only). curl, sudo, fail2ban and firewalld (Linux only) added |
 | Firewall | Incoming SSH, HTTP and HTTPS allowed, other services closed |
 | fail2ban | Blocks IPs after repeated failed logins |
+| Security updates | Installed automatically, except on FreeBSD and openSUSE Tumbleweed |
 
 [Details of Each Step](#details-of-each-step-in-their-order-of-execution) lists the rest.
 
@@ -165,6 +166,21 @@ sudo systemctl restart fail2ban    # Linux
 sudo service fail2ban restart      # FreeBSD
 ```
 
+### Updates by Hand
+
+These systems don't get automatic updates from the script:
+
+```sh
+# FreeBSD: the installed packages, then the system itself
+sudo pkg upgrade
+sudo freebsd-update fetch install
+
+# openSUSE Tumbleweed
+sudo zypper dup
+```
+
+On FreeBSD servers where `pkg` also manages the system itself, `pkg upgrade` updates both and `freebsd-update` refuses to run.
+
 ### Check the Result
 
 [Lynis](https://cisofy.com/lynis/) audits the server and lists what can be hardened further. It only reports, and changes nothing. The script does not install it.
@@ -218,7 +234,13 @@ sudo lynis audit system
     - SSH is protected right away.
     - nginx and haproxy are protected once they are installed and [fail2ban is restarted](#fail2ban).
 
-8. **Shows all passwords and keys, then deletes the private keys from the server**
+8. **Turns on automatic security updates**
+    - Security fixes are installed every day, without anyone logging in.
+    - The server never reboots by itself. Some updates, such as a new kernel, only work after a reboot.
+    - CentOS Stream installs all updates, because it doesn't mark which ones are for security.
+    - FreeBSD and openSUSE Tumbleweed are skipped, and need [updates by hand](#updates-by-hand).
+
+9. **Shows all passwords and keys, then deletes the private keys from the server**
     - The copy on the screen is the only one left.
 
 These are the fail2ban rules. A "jail" is the name fail2ban uses for a rule:
@@ -257,6 +279,7 @@ These are the fail2ban rules. A "jail" is the name fail2ban uses for a rule:
     - The `root` password can't be reset.
     - `authorized_keys` can't be locked.
     - The server's public IP can't be found, so fail2ban can't exclude it from bans.
+    - Automatic security updates can't be turned on.
 
 Bugs can be reported in the [issue tracker](https://github.com/pratiktri/server-init-harden/issues/new). The log file helps.
 
@@ -281,4 +304,3 @@ Most VPS providers support cloud-init, which doesn't give as much control as thi
 ## To-do
 
 - [ ] cloud-init configuration to do what the script does
-- [ ] Unattended security updates, where the distro supports it
