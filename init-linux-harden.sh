@@ -1099,9 +1099,11 @@ bantime  = 6h
 #
 # Recidive Jail - Ban repeat offenders
 # This jail monitors fail2ban.log for IPs that have been banned multiple times
+# Set port because firewalld rejects fail2ban's default range 0:65535
 #
 [recidive]
 enabled  = true
+port     = 1-65535
 filter   = recidive
 logpath  = /var/log/fail2ban.log
            $jail_local_dir/emptylog
