@@ -9,6 +9,7 @@ PF_CONF_FILE="/etc/pf.conf"
 APT_AUTO_UPGRADES_FILE="/etc/apt/apt.conf.d/20auto-upgrades"
 DNF_AUTOMATIC_CONFIG="/etc/dnf/automatic.conf"
 OS_UPDATE_CONF="/etc/os-update.conf"
+FIREWALLD_UNIT_OVERRIDE="/etc/systemd/system/firewalld.service"
 
 # Written to SSHD_CONFIG_FILE, then compared with what sshd reports
 SSHD_SETTINGS="PermitRootLogin no
@@ -773,6 +774,26 @@ install_packages() {
     fi
 }
 
+allow_boot_with_firewalld() {
+    # cloud-init can wait for the network early in the boot, the network waits for firewalld,
+    # and firewalld waits for cloud-init: the server never gets a network after a reboot.
+    # Let firewalld start without holding back the network. A drop-in can't remove Before=
+
+    firewalld_unit="/usr/lib/systemd/system/firewalld.service"
+    if [ ! -f /usr/lib/systemd/system/cloud-init-network.service ] || [ ! -f "$firewalld_unit" ] ||
+        [ -e "$FIREWALLD_UNIT_OVERRIDE" ] || ! systemctl is-enabled systemd-networkd >/dev/null 2>&1; then
+        return 0
+    fi
+
+    if ! sed '/network-pre\.target/d' "$firewalld_unit" >"$FIREWALLD_UNIT_OVERRIDE" ||
+        ! run_logged systemctl daemon-reload; then
+        rm -f "$FIREWALLD_UNIT_OVERRIDE"
+        log "ERROR" "Failed to write [ $FIREWALLD_UNIT_OVERRIDE ]"
+        return 1
+    fi
+    file_log "INFO" "Wrote [ $FIREWALLD_UNIT_OVERRIDE ], so firewalld does not block the network at boot"
+}
+
 configure_firewall_linux() {
     # Debian/Ubuntu -> Disable ufw if active
     if command -v ufw >/dev/null 2>&1 && ufw status 2>&1 | grep -q "Status: active"; then
@@ -780,6 +801,8 @@ configure_firewall_linux() {
         log "WARNING" "Disabled ufw, because firewalld replaces it"
         run_logged systemctl disable --now ufw
     fi
+
+    allow_boot_with_firewalld || return 1
 
     # Enable Firewalld
     if ! run_logged systemctl enable --now firewalld; then
