@@ -332,7 +332,7 @@ reset_root_password() {
 
     if [ $command_status -ne 0 ]; then
         ROOT_PASSWORD=""
-        log "ERROR" "Failed to reset root password"
+        log "WARNING" "Failed to reset root password"
         return 1
     else
         log "SUCCESS" "Reset root password"
