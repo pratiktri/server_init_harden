@@ -191,14 +191,13 @@ detect_os() {
 
 backup_file() {
     # $1: File to back up
-    # $2 (optional): Extra word in the backup name
     # Sets: BACKUP_FILE, empty when there was no file to back up
 
     BACKUP_FILE=""
     if [ ! -f "$1" ]; then
         return 0
     fi
-    new_backup="$1.${2:+$2.}bak.$TIMESTAMP"
+    new_backup="$1.bak.$TIMESTAMP"
     if ! run_logged cp -p "$1" "$new_backup"; then
         rm -f "$new_backup" # Never restore from a partial backup
         log "ERROR" "Failed to back up [ $1 ]"
@@ -876,6 +875,9 @@ pass in proto tcp from any to any port { http, https } keep state
 # Allow ping and IPv6 neighbor discovery
 pass in inet proto icmp from any to any icmp-type echoreq keep state
 pass in inet6 proto icmp6 from any to any icmp6-type { echoreq, neighbrsol, neighbradv, routeradv } keep state
+
+# Fail2ban anchor: its tables and block rules live inside the anchor
+anchor "f2b/*"
 EOF
 
     manage_service pf enable &&
@@ -1149,51 +1151,12 @@ EOF
     fi
 }
 
-fail2ban_freebsd_pf_conf() {
-    backup_file "$PF_CONF_FILE" f2b || return 1
-    pf_f2b_backup_file="$BACKUP_FILE"
-
-    # Add fail2ban anchor to PF configuration
-    cat <<EOF >>"$PF_CONF_FILE"
-
-# Fail2ban anchor: its tables and block rules live inside the anchor
-anchor "f2b/*"
-EOF
-
-    # Verify rules and load configuration
-    run_logged pfctl -nf "$PF_CONF_FILE" &&
-        run_logged pfctl -vvf "$PF_CONF_FILE"
-    command_status=$?
-
-    if [ $command_status -ne 0 ]; then
-        log "ERROR" "Failed to load [ $PF_CONF_FILE ] with the fail2ban anchor"
-
-        if ! restore_file "$PF_CONF_FILE" "$pf_f2b_backup_file"; then
-            return 1
-        fi
-
-        # Try restarting pf with original configuration
-        if pfctl -f "$PF_CONF_FILE" >/dev/null 2>&1; then
-            log "INFO" "Restarted pf with the original configuration"
-        else
-            log "ERROR" "Failed to restart pf even with the original configuration"
-        fi
-
-        return 1
-    fi
-}
-
 configure_fail2ban() {
     log "INFO" "Configuring fail2ban..."
 
     if is_freebsd; then
-        if fail2ban_jail_settings "/usr/local/etc/fail2ban/jail.local"; then
-            # Perform additional pf specific configuration
-            fail2ban_freebsd_pf_conf
-            command_status=$?
-        else
-            command_status=1
-        fi
+        fail2ban_jail_settings "/usr/local/etc/fail2ban/jail.local"
+        command_status=$?
     else
         fail2ban_jail_settings "/etc/fail2ban/jail.local"
         command_status=$?
