@@ -117,15 +117,50 @@ A new feature adds its own checks for the result, a failure and a reboot.
 
 ### How to Run
 
+```sh
+tests/run.sh ubuntu 26.04 --list                              # the scenarios
+tests/run.sh ubuntu 26.04                                     # standard suite
+tests/run.sh ubuntu 26.04 --only normal-run,reboot            # some scenarios
+tests/run.sh ubuntu 26.04 --extra tests/extra/time-sync.sh    # with additional tests
+```
+
+`tests/run.sh --help` lists the systems and settings.
+
+| File | Purpose |
+| --- | --- |
+| `tests/run.sh` | The only command to call |
+| `tests/os/<os>.sh` | Image link, checksum link and packages of one system. A new system needs one more file |
+| `tests/scenarios/` | The standard suite: `common.sh` for all systems, `linux.sh`, `apt.sh` and `freebsd.sh` |
+| `tests/extra/` | Additional tests for a change |
+| `tests/lib/` | VMs, recorded terminal, checks and screenshots. `scenario.sh` has the helpers that tests use |
+
+- `TEST_DIR` is the folder for images, snapshots and results, by default `~/.cache/server-init-harden-tests`.
+    - An image downloaded by hand goes there under its original file name.
+    - `$TEST_DIR/local.sh` is optional and holds settings of one machine: `DISKS_DIR`, a CA certificate in `TEST_CA`, or other package mirrors in `local_first_boot`.
+- The first run for a system also builds a snapshot with the packages installed. Later runs reuse it.
+- When a test fails, read these files in `$TEST_DIR/results/<os>/`:
+    - `<test>.log`: the terminal during the run.
+    - `<test>.checks.log`: each check with its command and output.
+    - `<test>.server.log`: the log file of the script.
+- While working on a fix, run only the affected tests with `--only`.
+
+To test a change:
+
+1. Ask before downloading an image, then pass `--download`. The script shows the link and size when an image is missing.
+2. Read the diff since the commit in `tests/<os>/checklist.md`, and find what the standard suite doesn't cover.
+3. Write the missing tests to `tests/extra/<change>.sh`, as in [tests/extra/README.md](tests/extra/README.md).
+4. Show the list to the user: what each test does, which change it covers and the expected result. Run them only after approval.
+5. Run the suite with `--extra`. Exit code 1 means that a test failed.
+6. Propose moving a test that guards against a regression to `tests/scenarios/`.
+
 - Test a batch of fixes together, not each fix alone.
-- Start every scenario from a clean disk.
-- Do the full-install runs first, then start from a disk snapshot that already has the packages installed.
+- Every scenario starts from a clean disk: the image as shipped, or a snapshot that already has the packages installed.
+- A failed test is a bug in the script or in the test. Find out which, and don't retry until it passes.
 
 ### What to Keep
 
-- `tests/scripts/`: the test scripts.
-- `tests/<os>/checklist.md`: the result of each check. Mark what the script must fix as **Fix needed**, and say what was simulated or not tested.
-- `tests/<os>/*.webp`: screenshots of each run, readable at full size. See [Screenshots](#screenshots).
+- `tests/<os>/checklist.md`: the result of the last full run, written by `tests/run.sh`. Commit it.
+- `$TEST_DIR/results/<os>/`: logs, and screenshots of the normal run and of failures, for human review. Don't commit them.
 
 ### Screenshots
 
@@ -152,7 +187,6 @@ These rules apply to the test screenshots and to the README images in `.artifact
 
 ### Not Final Yet
 
-- The test scripts run only on the maintainer's setup: they hardcode `/test-vms` and the certificate of its sandbox.
 - IPv6-only servers are untested, because the test network has no public IPv6.
 
 ## Git

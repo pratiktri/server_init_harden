@@ -1,0 +1,28 @@
+# terminal.exp LOG MODE COMMAND SSH... : runs COMMAND in a root terminal and records it
+# MODE: enter   answers the prompt with Enter
+#       ctrl-c, kill, drop   also stop the script while it installs packages
+set log [lindex $argv 0]
+set mode [lindex $argv 1]
+set cmd [lindex $argv 2]
+set ssh [lrange $argv 3 end]
+
+set timeout 2400
+log_user 0
+set stty_init "rows 60 cols 165"
+spawn {*}[linsert $ssh 1 -tt] "$cmd; echo \"exit code: \$?\""
+log_file -a $log
+expect {
+    "to cancel..." { sleep 2; send "\r"; exp_continue }
+    "Installing packages (" {
+        switch $mode {
+            ctrl-c { sleep 4; send "\003" }
+            kill { sleep 4; exec {*}$ssh "pkill -TERM -o -f '^sh /root/harden.sh'" }
+            drop { sleep 4; close; exit 0 }
+        }
+        exp_continue
+    }
+    -re {exit code: \d+} {}
+    timeout { send_log "\nTIMEOUT\n" }
+    eof {}
+}
+catch { expect eof }

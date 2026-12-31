@@ -1,3 +1,6 @@
 .vscode
 
 .idea
+
+# Test screenshots are only for review
+tests/**/*.webp
