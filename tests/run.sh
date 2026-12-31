@@ -20,7 +20,7 @@ OS: $(cd "$TESTS_DIR/os" && printf '%s ' *.sh | sed 's/\.sh//g')
 Options:
   --list          List the scenarios and exit
   --only A,B      Run only these scenarios, and don't write the checklist
-  --extra FILE    Also run the scenarios in FILE, see tests/extra/README.md
+  --extra FILE    Also run the scenarios in FILE, see tests/README.md
   --download      Download a missing image without asking
   -h, --help      Show this help
 
@@ -168,7 +168,7 @@ for name in "${SELECTED[@]}"; do
 done
 
 if [ -z "$ONLY" ]; then
-    mkdir -p "$TESTS_DIR/$TARGET"
+    mkdir -p "$TESTS_DIR/results/$TARGET"
     {
         echo "# $TITLE"
         echo
@@ -185,8 +185,8 @@ if [ -z "$ONLY" ]; then
             echo
             write_checklist_items "${SCENARIOS[@]:STANDARD_COUNT}"
         fi
-    } >"$TESTS_DIR/$TARGET/checklist.md"
-    echo "Checklist: $TESTS_DIR/$TARGET/checklist.md"
+    } >"$TESTS_DIR/results/$TARGET/checklist.md"
+    echo "Checklist: $TESTS_DIR/results/$TARGET/checklist.md"
 fi
 
 echo "$((${#SELECTED[@]} - failed)) of ${#SELECTED[@]} scenarios passed in $(((SECONDS - START) / 60)) minutes"

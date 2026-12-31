@@ -147,8 +147,8 @@ tests/run.sh ubuntu 26.04 --extra tests/extra/time-sync.sh    # with additional 
 To test a change:
 
 1. Ask before downloading an image, then pass `--download`. The script shows the link and size when an image is missing.
-2. Read the diff since the commit in `tests/<os>/checklist.md`, and find what the standard suite doesn't cover.
-3. Write the missing tests to `tests/extra/<change>.sh`, as in [tests/extra/README.md](tests/extra/README.md).
+2. Read the diff since the commit in `tests/results/<os>/checklist.md`, and find what the standard suite doesn't cover.
+3. Write the missing tests to `tests/extra/<change>.sh`, as in [tests/README.md](tests/README.md).
 4. Show the list to the user: what each test does, which change it covers and the expected result. Run them only after approval.
 5. Run the suite with `--extra`. Exit code 1 means that a test failed.
 6. Propose moving a test that guards against a regression to `tests/scenarios/`.
@@ -159,7 +159,7 @@ To test a change:
 
 ### What to Keep
 
-- `tests/<os>/checklist.md`: the result of the last full run, written by `tests/run.sh`. Commit it.
+- `tests/results/<os>/checklist.md`: the result of the last full run, written by `tests/run.sh`. Commit it.
 - `$TEST_DIR/results/<os>/`: logs, and screenshots of the normal run and of failures, for human review. Don't commit them.
 
 ### Screenshots

@@ -1,6 +1,6 @@
 # Additional Tests
 
-One file per change, with tests that the standard suite doesn't have yet.
+`tests/extra/` holds one file per change, with tests that the standard suite doesn't have yet.
 `tests/run.sh OS VERSION --extra FILE` runs them after the standard suite.
 
 ```sh
