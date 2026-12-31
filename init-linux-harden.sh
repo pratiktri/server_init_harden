@@ -1341,7 +1341,6 @@ print_credentials_and_clean_up() {
         echo "  - Check support on your laptop: ssh -Q key | grep -x ssh-mldsa44-ed25519"
         echo "  - If it prints a line, use the post-quantum key to log in."
         echo "  - After a successful login with it, remove the Ed25519 line from ~/.ssh/authorized_keys."
-        echo "    Until then, an attacker who can break Ed25519 can still log in."
         echo
     fi
 
