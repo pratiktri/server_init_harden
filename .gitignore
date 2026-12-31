@@ -2,5 +2,6 @@
 
 .idea
 
-# Test screenshots are only for review
-tests/**/*.webp
+# Only the checklists. The logs hold the passwords and private keys of the test VMs
+tests/results/*/*
+!tests/results/*/checklist.md

@@ -25,8 +25,10 @@ Options:
   -h, --help      Show this help
 
 Environment:
-  TEST_DIR        Folder for images, VM disks and results (now $TEST_DIR)
+  TEST_DIR        Folder for images, snapshots and VM disks (now $TEST_DIR)
                   \$TEST_DIR/local.sh is sourced when it exists, for settings of this machine
+  TEST_RESULTS_DIR
+                  Folder for checklists, logs and screenshots (default tests/results)
   DISKS_DIR       Folder for the VM disks, which are deleted after each test (default \$TEST_DIR/vms)
   TEST_JOBS       Scenarios at the same time (default 3)
 
@@ -103,7 +105,7 @@ fi
 check_requirements
 find_image || download_image "$DOWNLOAD"
 
-RESULTS_DIR=$TEST_DIR/results/$TARGET
+RESULTS_DIR=${TEST_RESULTS_DIR:-$TESTS_DIR/results}/$TARGET
 mkdir -p "$RESULTS_DIR" "$VMS_DIR" "$DISKS_DIR"
 exec 9>"$VMS_DIR/$TARGET.lock"
 flock -n 9 || die "another run for $TARGET is active"
@@ -168,7 +170,6 @@ for name in "${SELECTED[@]}"; do
 done
 
 if [ -z "$ONLY" ]; then
-    mkdir -p "$TESTS_DIR/results/$TARGET"
     {
         echo "# $TITLE"
         echo
@@ -185,8 +186,8 @@ if [ -z "$ONLY" ]; then
             echo
             write_checklist_items "${SCENARIOS[@]:STANDARD_COUNT}"
         fi
-    } >"$TESTS_DIR/results/$TARGET/checklist.md"
-    echo "Checklist: $TESTS_DIR/results/$TARGET/checklist.md"
+    } >"$RESULTS_DIR/checklist.md"
+    echo "Checklist: $RESULTS_DIR/checklist.md"
 fi
 
 echo "$((${#SELECTED[@]} - failed)) of ${#SELECTED[@]} scenarios passed in $(((SECONDS - START) / 60)) minutes"

@@ -93,7 +93,7 @@ The tests need:
 
 - A Linux machine with KVM and QEMU. Inside a VM or sandbox, this needs nested virtualization.
 - About 2 GB of memory per running VM.
-- Disk space for the OS images, VM disks and results, outside the repo.
+- Disk space for the OS images, snapshots and VM disks, outside the repo.
 - Network access to the package mirrors of every system under test, including EPEL, and to the services the script calls to find the public IP.
 
 Check all of these first.
@@ -134,11 +134,11 @@ tests/run.sh ubuntu 26.04 --extra tests/extra/time-sync.sh    # with additional 
 | `tests/extra/` | Additional tests for a change |
 | `tests/lib/` | VMs, recorded terminal, checks and screenshots. `scenario.sh` has the helpers that tests use |
 
-- `TEST_DIR` is the folder for images, snapshots and results, by default `~/.cache/server-init-harden-tests`.
+- `TEST_DIR` is the folder for images, snapshots and VM disks, by default `~/.cache/server-init-harden-tests`.
     - An image downloaded by hand goes there under its original file name.
     - `$TEST_DIR/local.sh` is optional and holds settings of one machine: `DISKS_DIR`, a CA certificate in `TEST_CA`, or other package mirrors in `local_first_boot`.
 - The first run for a system also builds a snapshot with the packages installed. Later runs reuse it.
-- When a test fails, read these files in `$TEST_DIR/results/<os>/`:
+- When a test fails, read these files in `tests/results/<os>/`:
     - `<test>.log`: the terminal during the run.
     - `<test>.checks.log`: each check with its command and output.
     - `<test>.server.log`: the log file of the script.
@@ -160,7 +160,7 @@ To test a change:
 ### What to Keep
 
 - `tests/results/<os>/checklist.md`: the result of the last full run, written by `tests/run.sh`. Commit it.
-- `$TEST_DIR/results/<os>/`: logs, and screenshots of the normal run and of failures, for human review. Don't commit them.
+- The other files in `tests/results/<os>/`: logs, and screenshots of the normal run and of failures, for human review. Git ignores them, because they hold the passwords and private keys of the test VMs.
 
 ### Screenshots
 

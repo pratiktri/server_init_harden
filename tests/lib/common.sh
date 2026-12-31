@@ -5,7 +5,7 @@
 TESTS_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 REPO_DIR=$(dirname "$TESTS_DIR")
 
-# Images, VM disks and results. Needs about 20 GB
+# Images, snapshots and VM disks. Needs about 20 GB
 TEST_DIR=${TEST_DIR:-$HOME/.cache/server-init-harden-tests}
 VMS_DIR=$TEST_DIR/vms
 
