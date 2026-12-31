@@ -412,7 +412,8 @@ user_privileged_access() {
 
         mkdir -p "$sudoers_dir" >/dev/null
 
-        if ! sudoers_output=$({ echo "%wheel ALL=(ALL) ALL" >"$sudoers_dir"/wheel && chmod 0440 "$sudoers_dir"/wheel; } 2>&1); then
+        # openSUSE asks for the root password by default
+        if ! sudoers_output=$({ printf '%s\n' "Defaults:%wheel !targetpw" "%wheel ALL=(ALL) ALL" >"$sudoers_dir"/wheel && chmod 0440 "$sudoers_dir"/wheel; } 2>&1); then
             command_status=1
             log "ERROR" "Failed to write [ $sudoers_dir/wheel ]" "$sudoers_output"
         fi
