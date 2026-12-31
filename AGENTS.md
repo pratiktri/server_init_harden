@@ -131,7 +131,7 @@ tests/run.sh ubuntu 26.04 --extra tests/extra/time-sync.sh    # with additional 
 | `tests/run.sh` | The only command to call |
 | `tests/os/<os>.sh` | Image link, checksum link and packages of one system. A new system needs one more file |
 | `tests/scenarios/` | The standard suite: `common.sh` for all systems, `linux.sh`, `apt.sh` and `freebsd.sh` |
-| `tests/extra/` | Additional tests for a change |
+| `tests/extra/` | Additional tests for a change. Create it for the first one |
 | `tests/lib/` | VMs, recorded terminal, checks and screenshots. `scenario.sh` has the helpers that tests use |
 
 - `TEST_DIR` is the folder for images, snapshots and VM disks, by default `~/.cache/server-init-harden-tests`.

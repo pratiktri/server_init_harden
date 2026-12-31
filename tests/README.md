@@ -1,6 +1,7 @@
 # Additional Tests
 
-`tests/extra/` holds one file per change, with tests that the standard suite doesn't have yet.
+Tests for a change that the standard suite doesn't cover yet go in `tests/extra/`, one file per change.
+The folder doesn't exist until the first such test is written: create it by hand, because `tests/run.sh` doesn't.
 `tests/run.sh OS VERSION --extra FILE` runs them after the standard suite.
 
 ```sh
