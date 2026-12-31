@@ -21,6 +21,8 @@ fetch -qo - https://sot.li/hardensh | sh -s -- -r -u jay
 
 > There are security risks in running a script directly from the web, as done above. Everyone does it, but consider this the warning. [Review Before Running](#review-before-running) has the careful way.
 
+![A complete run on openSUSE Tumbleweed](./.artifacts/tumbleweed-normal-run.webp)
+
 ## What It Changes
 
 | Area | After the run |
@@ -37,19 +39,83 @@ fetch -qo - https://sot.li/hardensh | sh -s -- -r -u jay
 
 ## Supported Systems
 
-| OS | Supported | Last tested |
+| OS | Versions | Tested |
 | --- | --- | --- |
-| Debian | 13 | 13 |
-| Ubuntu | 22.04, 24.04, 26.04, 26.10 | 22.04, 24.04 |
-| Fedora | 45 | 42 |
-| Rocky Linux | 10 | 10.0 |
-| AlmaLinux | 10 | 10.0 |
-| CentOS Stream | 10 | 10 |
-| RHEL | 10 | not yet |
-| openSUSE | Leap 16.1, Tumbleweed | Tumbleweed, October 2025 (probably) |
-| FreeBSD | 14.5, 15.1, 15.2 | 14.3 |
+| Debian | 13 | ✓ |
+| Ubuntu | 24.04, 26.04 | ✓ |
+| Fedora | 45 | ✓ |
+| Rocky Linux | 10.3 | ✓ |
+| CentOS Stream | 10 | ✓ |
+| openSUSE | Leap 16.1, Tumbleweed | ✓ |
+| FreeBSD | 14.5, 15.2 | ✓ |
 
-> Tested with each OS's official qcow2 file through KVM virtualisation.
+> Tested with v4.0 of the script, on each OS's official qcow2 file through KVM virtualisation.
+
+Supported, but not tested:
+
+| OS | Versions | Closest tested system |
+| --- | --- | --- |
+| Ubuntu | 22.04 | Ubuntu 24.04 |
+| AlmaLinux | 10.3 | Rocky Linux 10.3 |
+| RHEL | 10 | Rocky Linux 10.3 |
+| FreeBSD | 15.1 | FreeBSD 15.2 |
+
+## Screenshots
+
+<details>
+<summary>A complete run</summary>
+
+**FreeBSD 15.2**
+
+![A complete run on FreeBSD 15.2](./.artifacts/freebsd-15.2-normal-run.webp)
+
+**Rocky Linux 10.3**
+
+![A complete run on Rocky Linux 10.3](./.artifacts/rocky-10.3-normal-run.webp)
+
+**Ubuntu 26.04**
+
+![A complete run on Ubuntu 26.04](./.artifacts/ubuntu-26.04-normal-run.webp)
+
+</details>
+
+<details>
+<summary>A step fails</summary>
+
+The new user could not be created. The script removes what is left of it and stops.
+
+**FreeBSD 15.2**
+
+![Failed user creation on FreeBSD 15.2](./.artifacts/freebsd-15.2-error.webp)
+
+**Rocky Linux 10.3**
+
+![Failed user creation on Rocky Linux 10.3](./.artifacts/rocky-10.3-error.webp)
+
+**Ubuntu 26.04**
+
+![Failed user creation on Ubuntu 26.04](./.artifacts/ubuntu-26.04-error.webp)
+
+</details>
+
+<details>
+<summary>A step fails, and the old configuration comes back</summary>
+
+`sshd` did not restart with the new settings. The script restores the old ones, restarts `sshd` and stops.
+
+**FreeBSD 15.2**
+
+![Restored SSH configuration on FreeBSD 15.2](./.artifacts/freebsd-15.2-config-restored.webp)
+
+**Rocky Linux 10.3**
+
+![Restored SSH configuration on Rocky Linux 10.3](./.artifacts/rocky-10.3-config-restored.webp)
+
+**Ubuntu 26.04**
+
+![Restored SSH configuration on Ubuntu 26.04](./.artifacts/ubuntu-26.04-config-restored.webp)
+
+</details>
 
 ## Usage
 
@@ -183,11 +249,13 @@ On FreeBSD servers where `pkg` also manages the system itself, `pkg upgrade` upd
 
 ### Check the Result
 
-[Lynis](https://cisofy.com/lynis/) audits the server and lists what can be hardened further. It only reports, and changes nothing. The script does not install it.
+[Lynis](https://cisofy.com/lynis/) audits the server and lists what can be hardened further. 
 
 ```sh
 sudo lynis audit system
 ```
+
+It only reports, and changes nothing. The script does not install it.
 
 ## Details of Each Step in their order of execution
 
