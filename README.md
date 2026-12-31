@@ -51,14 +51,14 @@ fetch -qo - https://sot.li/hardensh | sh -s -- -r -u jay
 
 > Tested with v4.0 of the script, on each OS's official qcow2 file through KVM virtualisation.
 
-Supported, but not tested:
+Supported, but not tested yet:
 
-| OS | Versions | Closest tested system |
-| --- | --- | --- |
-| Ubuntu | 22.04 | Ubuntu 24.04 |
-| AlmaLinux | 10.3 | Rocky Linux 10.3 |
-| RHEL | 10 | Rocky Linux 10.3 |
-| FreeBSD | 15.1 | FreeBSD 15.2 |
+| OS | Versions | Tested | Closest tested system |
+| --- | --- | --- | --- |
+| Ubuntu | 22.04 | x | Ubuntu 24.04 |
+| AlmaLinux | 10.3 | x | Rocky Linux 10.3 |
+| RHEL | 10 | x | Rocky Linux 10.3 |
+| FreeBSD | 15.1 | x | FreeBSD 15.2 |
 
 ## Screenshots
 
