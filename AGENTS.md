@@ -125,7 +125,30 @@ A new feature adds its own checks for the result, a failure and a reboot.
 
 - `tests/scripts/`: the test scripts.
 - `tests/<os>/checklist.md`: the result of each check. Mark what the script must fix as **Fix needed**, and say what was simulated or not tested.
-- `tests/<os>/*.webp`: screenshots of each run, at least 1920x1080 and readable at full size.
+- `tests/<os>/*.webp`: screenshots of each run, readable at full size. See [Screenshots](#screenshots).
+
+### Screenshots
+
+These rules apply to the test screenshots and to the README images in `.artifacts/`.
+
+- Keep each image small, about 50 KB for 60 lines of text. Don't scale it up to reach a fixed resolution.
+- Render each character exactly 12 pixels wide and each line 24 pixels high. Fractional sizes blur the text and make the file larger.
+- Save as lossless WebP: `cwebp -lossless -z 9 -noalpha`.
+- Reduce the image to a fixed palette, without dithering: the background, plus 5 even steps from the background to each color below.
+    - Don't let a tool pick the palette. It merges the rare colors, so `FAIL` turns orange and `CREDS` turns grey.
+
+| Color | Used for |
+| --- | --- |
+| `#171717` | Background |
+| `#c4c4c4` | Text |
+| `#8a8a8a` | Notes about shortened output |
+| `#04d7d7` | Prompt |
+| `#8056ff` | `INFO` |
+| `#31bb71` | `DONE` |
+| `#d3e561` | `WARN` |
+| `#d74e6f` | `FAIL` |
+| `#ed61d7` | `CREDS` |
+| `#ff5a54`, `#e6bf29`, `#52c12b` | Window buttons |
 
 ### Not Final Yet
 
