@@ -366,9 +366,3 @@ Because it can run without any other dependencies. Every OS has a shell builtin,
 Ansible CAN do everything this script does. It takes knowing how Ansible works (not trivial) and having its _control node_ installed on the local machine.
 
 Personally, writing the script has given me a deeper understanding of cloud security, and of the similarities and differences between Unix-like operating systems.
-
-Most VPS providers support cloud-init, which doesn't give as much control as this script does, but makes it _trivial_ to accomplish 80% of it...
-
-## To-do
-
-- [ ] cloud-init configuration to do what the script does
